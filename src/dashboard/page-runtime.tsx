@@ -1,8 +1,9 @@
-import { hydrateRoot, type Root } from 'react-dom/client';
+import { createRoot, hydrateRoot, type Root } from 'react-dom/client';
 import type { ActivityProps } from './activity';
 import { bindPageEditors } from './interactions';
 import { mountInboxPush } from './inbox-push';
 import { mailQuery } from './inbox-views';
+import { formattedMail } from '../services/inboxFormat';
 import type { ObserveSequenceSettings, SequenceFlowProps } from './sequence-flow';
 
 function observeStacking(group: HTMLDivElement, divider: HTMLDivElement, setStacked: (stacked: boolean) => void) {
@@ -61,12 +62,111 @@ function bindMailList(element: HTMLElement, signal: AbortSignal, navigate: (href
     event.preventDefault();
     const data = new FormData(search);
     const field = (name: string) => String(data.get(name) || '').trim();
+    const folder = field('status');
+    const label = folder.startsWith('label:') ? folder.slice(6) : undefined;
     navigate(new URL(search.action).pathname + mailQuery({
-      status: field('status') === 'inbox' ? undefined : field('status'),
-      mailbox: field('mailbox'), q: field('q'), unread: field('unread'),
+      status: folder === 'inbox' || label ? undefined : folder,
+      mailbox: field('mailbox'), q: field('q'), unread: folder === 'sent' || folder === 'drafts' ? undefined : field('unread'), label,
     }));
   }, { signal });
   if (reader) bindMailMoves(reader, signal, navigate);
+}
+
+function bindMailEditor(editor: HTMLElement, signal: AbortSignal, refresh: () => Promise<void>, navigate: (href: string) => void) {
+  // Keep the text and selected files in place when validation fails. Never retry a send automatically.
+  const form = editor.closest('form')!;
+  const error = editor.querySelector<HTMLElement>('[data-editor-error]')!;
+  const submitters = Array.from(form.querySelectorAll<HTMLButtonElement>('button[type="submit"]:enabled'));
+  let busy = false;
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy) return;
+    const data = new FormData(form, event.submitter);
+    if (data.get('intent') !== 'draft' && data.get('intent') !== 'send') return;
+    busy = true;
+    submitters.forEach(button => { button.disabled = true; });
+    error.hidden = true;
+    try {
+      const response = await fetch(form.action, { method: 'POST', headers: { Accept: 'application/json' }, body: data, signal });
+      if (response.status === 413) throw new RangeError();
+      const result = await response.json() as { error?: string; href?: string };
+      if (signal.aborted) return;
+      if (result.error) {
+        error.textContent = result.error;
+        error.hidden = false;
+      } else if (result.href === location.pathname + location.search) await refresh();
+      else if (result.href) navigate(result.href);
+      else throw new Error();
+    } catch (reason) {
+      if (!signal.aborted) {
+        error.textContent = reason instanceof RangeError ? 'Attachments must total 5 MB or less.'
+          : 'Could not confirm the result. Check Drafts or Sent before trying again.';
+        error.hidden = false;
+      }
+    } finally {
+      busy = false;
+      submitters.forEach(button => { button.disabled = false; });
+    }
+  }, { signal });
+  const body = editor.querySelector('textarea')!;
+  const rich = editor.querySelector<HTMLInputElement>('[name="rich"]')!;
+  const preview = editor.querySelector<HTMLElement>('[data-rich-preview]')!;
+  const update = () => {
+    preview.hidden = !rich.checked;
+    if (rich.checked) preview.querySelector('[data-preview-content]')!.innerHTML = formattedMail(body.value);
+  };
+  body.addEventListener('input', update, { signal });
+  rich.addEventListener('change', update, { signal });
+  const insert = (text: string) => {
+    body.setRangeText(text, body.selectionStart, body.selectionEnd, 'end');
+    body.focus();
+    update();
+  };
+  editor.querySelectorAll<HTMLButtonElement>('[data-format]').forEach(button => {
+    button.addEventListener('click', () => {
+      const mark = button.dataset.format!;
+      const selection = body.value.slice(body.selectionStart, body.selectionEnd);
+      rich.checked = true;
+      insert(mark === '- ' ? selection.replace(/^/gm, '- ') : mark + selection + mark);
+      if (!selection && mark !== '- ') body.selectionEnd = body.selectionStart = body.selectionStart - mark.length;
+    }, { signal });
+  });
+  const saved = editor.querySelector<HTMLSelectElement>('[data-insert]');
+  saved?.addEventListener('change', () => {
+    if (saved.value) {
+      const signature = saved.selectedOptions[0]?.dataset.kind === 'signature';
+      const before = body.value.slice(0, body.selectionStart);
+      const separator = !signature || !before.trim() || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+      insert(separator + saved.value);
+    }
+    saved.selectedIndex = 0;
+  }, { signal });
+  const suggest = editor.querySelector<HTMLButtonElement>('[data-suggest]');
+  if (!suggest) return;
+  const output = editor.querySelector<HTMLElement>('[data-ai-output]')!;
+  const actions = editor.querySelector<HTMLElement>('[data-ai-actions]')!;
+  const clear = () => { output.textContent = ''; actions.hidden = true; };
+  editor.querySelector('[data-dismiss-suggestion]')!.addEventListener('click', clear, { signal });
+  editor.querySelector('[data-use-suggestion]')!.addEventListener('click', () => {
+    insert(output.textContent ?? '');
+    clear();
+  }, { signal });
+  suggest.addEventListener('click', async () => {
+    suggest.disabled = true;
+    actions.hidden = true;
+    output.textContent = 'Drafting…';
+    try {
+      const response = await fetch(suggest.dataset.suggest!, {
+        method: 'POST', headers: { Accept: 'application/json' }, signal,
+      });
+      if (!response.ok || response.redirected) throw new Error();
+      const data = await response.json() as { suggestion: string };
+      output.textContent = data.suggestion;
+      actions.hidden = false;
+    } catch {
+      if (!signal.aborted) output.textContent = 'Could not generate a suggestion. You can still write your reply.';
+    } finally { suggest.disabled = false; }
+  }, { signal });
 }
 
 // Only enhance the reversible folder moves. Sending a reply or forward retains the normal form flow.
@@ -142,7 +242,33 @@ export function mountDashboardPage(element: HTMLDivElement, refresh: () => Promi
   queueMicrotask(() => {
     if (signal.aborted) return;
     bindPageEditors(element, signal);
+    const builder = element.querySelector<HTMLElement>('[data-email-builder]');
+    const source = element.querySelector<HTMLTextAreaElement>('#field-html');
+    if (builder && source) void import('./email-builder').then(({EmailBuilder}) => {
+      if (signal.aborted) return;
+      const root = createRoot(builder);
+      roots.push(root);
+      root.render(<EmailBuilder source={source}/>);
+    }).catch(() => { /* The HTML editor is available without the optional builder. */ });
+    const chat = element.querySelector<HTMLElement>('[data-chat-url]');
+    if (chat) {
+      const log = chat.querySelector<HTMLElement>('[role="log"]');
+      if (log) log.scrollTop = log.scrollHeight;
+      let busy = false;
+      const timer = setInterval(async () => {
+        if (busy || document.hidden || chat.querySelector<HTMLTextAreaElement>('textarea')?.value) return;
+        busy = true;
+        try {
+          const res = await fetch(chat.dataset.chatUrl!,{signal,cache:'no-store'});
+          if (!res.ok || res.redirected) return;
+          const {revision} = await res.json() as {revision:string};
+          if (revision !== chat.dataset.chatRevision && !signal.aborted && !chat.querySelector<HTMLTextAreaElement>('textarea')?.value) await refresh();
+        } catch { /* Retry on the next interval. */ } finally { busy = false; }
+      },5000);
+      signal.addEventListener('abort',()=>clearInterval(timer));
+    }
     bindMailList(element, signal, navigate);
+    element.querySelectorAll<HTMLElement>('[data-inbox-editor]').forEach(editor => bindMailEditor(editor, signal, refresh, navigate));
     if (element.querySelector('[data-inbox-push]')) {
       signal.addEventListener('abort', mountInboxPush(element), { once: true });
     }

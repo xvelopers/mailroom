@@ -39,6 +39,11 @@ const without = (a: Args, ...keys: string[]) => Object.fromEntries(Object.entrie
 
 const TOOLS: Tool[] = [
   {
+    name: 'verify_project', description: 'Check the API key project and permission level before taking action.',
+    input: { product: str('Expected project slug. A mismatch fails without sending.') },
+    call: () => ({ method: 'GET', path: '/whoami' }),
+  },
+  {
     name: 'get_instructions',
     description: 'The full integration guide: what the app must do, what not to do, API shapes, template syntax. Read it before integrating.',
     input: {},
@@ -150,11 +155,12 @@ const TOOLS: Tool[] = [
       name: str('display name'),
       trigger_event: str('declared event that starts it'),
       exit_events: arr('declared events that stop it', { type: 'string' }),
+      goal_event: str('Declared event measuring conversions within 30 days of enrollment'),
       entry: { type: 'string', enum: ['once', 'every_time'] },
       status: { type: 'string', enum: ['active', 'paused'] },
       allow_reenroll: { type: 'boolean', description: 'once-entry only: can start again after finishing' },
       resume_completed: { type: 'boolean', description: 'emails added later reach people who finished' },
-      steps: arr('[{ id?, delay: "30m"|"1d"|minutes, template, variant_from? }]. variant_from = user attribute whose value names the template variant to send (only needed when versions are separate variants; conditions inside one template need nothing here)'),
+      steps: arr('Send {id?,delay,template,variant_from?}, branch {condition:{source:"contact"|"event",field,operator,value?}, then:[], else:[]} or wait {wait_for:{event,timeout},then:[],else:[]}. Delays use minutes or 1d, 30m.'),
     },
     required: ['key'],
     call: (a) => ({ method: 'PUT', path: `/sequences/${enc(a.key)}`, body: without(a, 'key') }),
@@ -196,12 +202,18 @@ const TOOLS: Tool[] = [
   },
 ];
 
-const PRODUCT_ARG = { product: str('Admin keys only: product slug to act on') };
+const PRODUCT_ARG = { product: str('Expected project slug. Required for admin keys unless supplied by header.') };
 
 const ADMIN_TOOLS = new Set(['create_product', 'list_products']);
-const readOnly = (name: string) => /^(list_|get_|preview_)/.test(name);
-function toolList(admin: boolean) {
-  return TOOLS.filter((t) => admin || !ADMIN_TOOLS.has(t.name)).map((t) => ({
+const readOnly = (name: string) => name === 'verify_project' || /^(list_|get_|preview_)/.test(name);
+function permitted(scope: Vars['scope'], name: string) {
+  if (name === 'get_instructions' || name === 'verify_project') return true;
+  if (scope === 'read') return readOnly(name);
+  if (scope === 'test' || scope === 'send') return name === 'send_event' || name === 'send_auth_email';
+  return scope === 'full';
+}
+function toolList(admin: boolean, scope: Vars['scope']) {
+  return TOOLS.filter((t) => (admin || !ADMIN_TOOLS.has(t.name)) && permitted(scope,t.name)).map((t) => ({
     name: t.name,
     description: t.description,
     annotations: {
@@ -210,7 +222,7 @@ function toolList(admin: boolean) {
       idempotentHint: readOnly(t.name),
       openWorldHint: !readOnly(t.name),
     },
-    inputSchema: { type: 'object', properties: { ...t.input, ...(admin && !ADMIN_TOOLS.has(t.name) && PRODUCT_ARG) },
+    inputSchema: { type: 'object', properties: { ...t.input, ...(!ADMIN_TOOLS.has(t.name) && PRODUCT_ARG) },
       ...(t.required ? { required: t.required } : {}), additionalProperties: false },
   }));
 }
@@ -222,7 +234,7 @@ function isObject(value: unknown): value is Args {
 
 async function callTool(c: McpContext, name: string, args: Args) {
   const tool = TOOLS.find((t) => t.name === name);
-  if (!tool || (ADMIN_TOOLS.has(name) && !c.get('admin'))) return toolError('Unknown or unavailable tool');
+  if (!tool || !permitted(c.get('scope'),name) || (ADMIN_TOOLS.has(name) && !c.get('admin'))) return toolError('Unknown or unavailable tool');
   if (!isObject(args)) return toolError('Expected an object for arguments');
   for (const r of tool.required || []) if (args[r] == null) return toolError('Missing argument: ' + r);
   for (const [key, value] of Object.entries(args)) {
@@ -243,7 +255,9 @@ async function callTool(c: McpContext, name: string, args: Args) {
   const req = tool.call(args);
   if (req.method === 'GUIDE') return { content: [{ type: 'text', text: guide(c.env.APP_URL) }] };
   const headers: Record<string, string> = { authorization: c.req.header('authorization')! };
-  if (args.product) headers['x-mailroom-product'] = args.product;
+  const expected = c.req.header('x-mailroom-product');
+  if (expected && args.product && args.product !== expected) return toolError('Project does not match X-Mailroom-Product.');
+  if (args.product || expected) headers['x-mailroom-product'] = args.product || expected;
   if (args.idempotency_key !== undefined) {
     if (!/^[\x21-\x7e]{1,255}$/.test(args.idempotency_key) || args.idempotency_key.includes(',')) return toolError('Invalid idempotency_key');
     headers['idempotency-key'] = args.idempotency_key;
@@ -279,7 +293,7 @@ async function handle(c: McpContext, msg: Args, modern: boolean) {
       return ok({ resultType: 'complete', supportedVersions: VERSIONS, serverInfo: SERVER_INFO,
         capabilities: { tools: {} }, ttlMs: 0, cacheScope: 'private', instructions: guide(c.env.APP_URL) });
     case 'ping': return ok({});
-    case 'tools/list': return ok({ ...cache, tools: toolList(c.get('admin')) });
+    case 'tools/list': return ok({ ...cache, tools: toolList(c.get('admin'),c.get('scope')) });
     case 'tools/call':
       if (typeof params?.name !== 'string') return rpcError(id, -32602, 'Provide a tool name');
       return ok(await callTool(c, params.name, params.arguments ?? {}));

@@ -53,6 +53,7 @@ export function deployConfig(env) {
     d1_databases: [{ binding: 'DB', database_name: database, database_id: id, migrations_dir: 'migrations' }],
     triggers: { crons: ['* * * * *'] },
     observability: { enabled: true },
+    ...(env.ENABLE_WORKERS_AI === '1' && { ai: { binding: 'AI' } }),
     secrets: { required: ['APP_SECRET', 'BETTER_AUTH_SECRET', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'] },
     vars: {
       APP_URL: url.origin,

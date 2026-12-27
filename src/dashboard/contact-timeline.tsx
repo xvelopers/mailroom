@@ -1,4 +1,5 @@
 import { CalendarClock, History, Mail, MailOpen, SlidersHorizontal, UserRound, Workflow, Zap } from 'lucide-react';
+import type { MemberRole } from '../services/access';
 import { activityLimit, type ContactTimeline } from '../services/contactTimeline';
 import { DetailBlock } from './detail-layout';
 import { StatusPill } from './feedback';
@@ -8,7 +9,7 @@ import { Alert } from './ui/alert';
 import { Badge } from './ui/badge';
 import { Button, buttonVariants } from './ui/button';
 
-type Props = { slug: string; timeline: ContactTimeline };
+type Props = { slug: string; timeline: ContactTimeline; role?: MemberRole };
 type Activity = ContactTimeline['activity'][number];
 const kinds = { message: 'Outgoing', inbound: 'Inbox', event: 'Events', sequence: 'Sequences' };
 const icons = { message: Mail, inbound: MailOpen, event: Zap, sequence: Workflow };
@@ -21,14 +22,14 @@ function Timestamp({ at }: { at: number }) {
   return <time dateTime={iso} title={iso} className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{iso.slice(0, 10)} · {iso.slice(11, 16)} UTC</time>;
 }
 
-function ActivityContent({ item, slug }: { item: Activity; slug: string }) {
+function ActivityContent({ item, slug, readOnly }: { item: Activity; slug: string; readOnly: boolean }) {
   switch (item.kind) {
     case 'event':
-      return <a className={link} href={projectPath(slug, 'events')}>{item.name}</a>;
+      return readOnly ? item.name : <a className={link} href={projectPath(slug, 'events')}>{item.name}</a>;
     case 'sequence':
       return (
         <>
-          <a className={link} href={`${projectPath(slug, 'sequences')}/${encodeURIComponent(item.key)}`}>{item.name}</a>
+          {readOnly ? item.name : <a className={link} href={`${projectPath(slug, 'sequences')}/${encodeURIComponent(item.key)}`}>{item.name}</a>}
           <p className="text-xs text-muted-foreground">
             Enrolled · {item.last_position} {item.last_position === 1 ? 'step' : 'steps'} processed{item.exit_reason && ` · ${item.exit_reason}`}
             {item.status === 'active' && (item.paused ? ' · Sequence paused' : item.next_run_at != null && <> · Next step <Timestamp at={item.next_run_at} /></>)}
@@ -60,14 +61,15 @@ function ActivityContent({ item, slug }: { item: Activity; slug: string }) {
   }
 }
 
-export function ContactActivity({ slug, timeline, kind }: Props & { kind?: string }) {
+export function ContactActivity({ slug, timeline, role, kind }: Props & { kind?: string }) {
   const base = contactPath(slug, timeline.contact.mailroom_id);
-  const filter = kind && Object.hasOwn(kinds, kind) ? kind : '';
+  const filters = Object.entries({ '': 'All', ...kinds }).filter(([value]) => !role || value !== 'inbound');
+  const filter = filters.find(([value]) => value === kind)?.[0] ?? '';
   const rows = timeline.activity.filter((entry) => !filter || entry.kind === filter);
   return (
     <DetailBlock title="Activity" icon={History}>
       <nav className="flex flex-wrap gap-1" aria-label="Filter activity">
-        {Object.entries({ '': 'All', ...kinds }).map(([value, name]) => (
+        {filters.map(([value, name]) => (
           <a key={value} href={value ? `${base}?kind=${value}` : base} aria-current={value === filter ? 'page' : undefined}
             className={buttonVariants({ variant: value === filter ? 'secondary' : 'ghost', size: 'sm' })}>{name}</a>
         ))}
@@ -87,7 +89,7 @@ export function ContactActivity({ slug, timeline, kind }: Props & { kind?: strin
                     {'status' in entry && <StatusPill status={entry.status} />}
                     <span className="sm:ml-auto"><Timestamp at={entry.at} /></span>
                   </div>
-                  <ActivityContent item={entry} slug={slug} />
+                  <ActivityContent item={entry} slug={slug} readOnly={role === 'viewer'} />
                 </div>
               </li>
             );
@@ -99,7 +101,7 @@ export function ContactActivity({ slug, timeline, kind }: Props & { kind?: strin
   );
 }
 
-export function ContactSidebar({ slug, timeline }: Props) {
+export function ContactSidebar({ slug, timeline, role }: Props) {
   const { contact, preferences, suppressions } = timeline;
   const blocked = preferences.unsubscribed_all || suppressions.length > 0;
   return (
@@ -140,7 +142,7 @@ export function ContactSidebar({ slug, timeline }: Props) {
                   {topic.description && <p className="text-xs text-muted-foreground">{topic.description}</p>}
                   <Badge>{topic.subscribed ? 'On' : 'Off'}{topic.updated_at === null && ' by default'}</Badge>
                 </div>
-                <form method="post" action={contactPath(slug, contact.mailroom_id) + '/preferences'}
+                {role !== 'viewer' && <form method="post" action={contactPath(slug, contact.mailroom_id) + '/preferences'}
                   data-confirm={topic.subscribed ? undefined : `Confirm that ${contact.email} opted in to ${topic.name}.`}>
                   <input type="hidden" name="topic_id" value={topic.id} />
                   <input type="hidden" name="version" value={topic.updated_at ?? 'default'} />
@@ -149,7 +151,7 @@ export function ContactSidebar({ slug, timeline }: Props) {
                     aria-label={`${topic.subscribed ? 'Unsubscribe from' : 'Subscribe to'} ${topic.name}`}>
                     {topic.subscribed ? 'Unsubscribe' : 'Subscribe'}
                   </Button>
-                </form>
+                </form>}
               </li>
             ))}
           </ul>

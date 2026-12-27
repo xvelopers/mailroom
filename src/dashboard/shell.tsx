@@ -3,7 +3,7 @@ import { cn } from 'cn';
 import {
   ArrowUpRight, BookOpen, Boxes, Check, ChevronRight, ChevronsUpDown, CircleDot,
   FileText, Globe2, Inbox, LayoutDashboard, ListChecks, ListFilter, LogOut,
-  Menu, Moon, PanelLeft, Plus, Server, Settings, Users, Workflow,
+  Menu, Moon, PanelLeft, Plus, Server, Settings, Users, Workflow, Megaphone, ListFilterPlus, ChartNoAxesCombined, MessagesSquare, Plug, UserRoundCog,
 } from 'lucide-react';
 import { Button, buttonVariants } from './ui/button';
 import {
@@ -24,6 +24,7 @@ export type DashboardPreferences = {
 export type ShellProps = {
   email: string;
   restricted?: boolean;
+  role?: 'viewer' | 'support' | 'editor';
   workspaces: Workspace[];
   workspace?: Workspace;
   section: string;
@@ -34,6 +35,12 @@ export type ShellProps = {
 const links = [
   { section: 'overview', label: 'Overview', icon: LayoutDashboard },
   { section: 'inbox', label: 'Inbox', icon: Inbox },
+  { section: 'chat', label: 'Live chat', icon: MessagesSquare },
+  { section: 'campaigns', label: 'Campaigns', icon: Megaphone },
+  { section: 'segments', label: 'Segments', icon: ListFilterPlus },
+  { section: 'reports', label: 'Reports', icon: ChartNoAxesCombined },
+  { section: 'integrations', label: 'Integrations', icon: Plug },
+  { section: 'team', label: 'Team', icon: UserRoundCog },
   { section: 'templates', label: 'Templates', icon: FileText },
   { section: 'sequences', label: 'Sequences', icon: Workflow },
   { section: 'events', label: 'Events', icon: CircleDot },
@@ -130,7 +137,14 @@ const globalPages = [
   { label: 'Platform settings', href: '/?view=settings', icon: Server, section: 'platform' },
 ];
 
-function Sidebar({ workspace, workspaces, section, email, rail, restricted, dark, onDarkChange }: ShellProps & {
+const available = (role: ShellProps['role'], key: string, restricted?: boolean) => {
+  if (!role) return key !== 'team' || !restricted;
+  if (role === 'support') return ['inbox','chat'].includes(key);
+  if (['contacts','messages','segments','campaigns','reports'].includes(key)) return true;
+  return role === 'editor' && ['templates','sequences','topics','events'].includes(key);
+};
+
+function Sidebar({ workspace, workspaces, section, email, rail, restricted, role, dark, onDarkChange }: ShellProps & {
   rail: boolean;
   dark: boolean;
   onDarkChange: (dark: boolean) => void;
@@ -145,19 +159,19 @@ function Sidebar({ workspace, workspaces, section, email, rail, restricted, dark
       <Icon className="size-4 shrink-0" strokeWidth={1.7} />{!rail && <span className="truncate">{label}</span>}
     </a>
   );
-  const group = (title: string, items: string[]) => (
+  const group = (title: string, items: string[]) => !items.some(key => available(role,key,restricted)) ? null : (
     <div>
       {!rail && <p className="mb-1 px-2.5 text-xs text-muted-foreground">{title}</p>}
-      {items.map((key) => link(links.find(item => item.section === key)!, workspace ? projectPath(workspace.slug, key) : '/'))}
+      {items.filter(key => available(role,key,restricted)).map((key) => link(links.find(item => item.section === key)!, workspace ? projectPath(workspace.slug, key) : '/'))}
     </div>
   );
   return (
     <nav aria-label="Main navigation" className={cn('flex h-full flex-col gap-5 overflow-y-auto py-4', rail ? 'px-2' : 'px-2.5')}>
-      {group('Workspace', workspace ? ['overview', 'inbox', 'contacts', 'messages'] : ['overview'])}
+      {group('Workspace', workspace ? ['overview', 'inbox', 'chat', 'contacts', 'reports', 'messages'] : ['overview'])}
       {workspace ? (
         <>
-          {group('Automation', ['templates', 'sequences', 'events', 'topics'])}
-          {group('Settings', ['domains', 'settings'])}
+          {group('Marketing', ['campaigns', 'segments', 'templates', 'sequences', 'events', 'topics'])}
+          {group('Settings', ['team', 'integrations', 'domains', 'settings'])}
         </>
       ) : (
         <div>
@@ -247,7 +261,7 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
   }
   const crumb = [...links, ...globalPages].find(item => item.section === section)?.label;
   const pages = workspace
-    ? [...links.map(item => ({ label: item.label, href: projectPath(workspace.slug, item.section) })),
+    ? [...links.filter(item => available(props.role,item.section,props.restricted)).map(item => ({ label: item.label, href: projectPath(workspace.slug, item.section) })),
        ...(props.restricted ? [] : [{ label: 'All projects', href: '/' }, ...globalPages.slice(1)])]
     : globalPages;
   return (

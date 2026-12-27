@@ -5,14 +5,14 @@ Open **Project settings → API keys** in the Mailroom dashboard. Name the key a
 Check the connection without sending mail. In a shell with those variables set, run the command for your platform.
 
 ```bash
-curl -fsS "$MAILROOM_URL/v1/checklist" -H "Authorization: Bearer $MAILROOM_API_KEY"
+curl -fsS "$MAILROOM_URL/v1/whoami" -H "Authorization: Bearer $MAILROOM_API_KEY"
 ```
 
 ```powershell
-Invoke-RestMethod -Uri "$env:MAILROOM_URL/v1/checklist" -Headers @{ Authorization = "Bearer $env:MAILROOM_API_KEY" }
+Invoke-RestMethod -Uri "$env:MAILROOM_URL/v1/whoami" -Headers @{ Authorization = "Bearer $env:MAILROOM_API_KEY" }
 ```
 
-The checklist summarizes missing domains, templates, events and sequences. For the full integration guide, request `GET /v1/guide` with the same header. Each installation also serves a public introduction at `/llms.txt` and an authenticated MCP server at `/mcp`. The MCP tool `get_instructions` returns the guide.
+Check the returned project and scope. With read or full access, `GET /v1/checklist` summarizes missing domains, templates, events and sequences. Request `GET /v1/guide` for the integration guide. Each installation serves a public introduction at `/llms.txt` and an authenticated MCP server at `/mcp`. The MCP tool `get_instructions` returns the guide.
 
 For Codex, set the server URL to your installation in `~/.codex/config.toml` and make the product key available in the Codex environment.
 
@@ -26,16 +26,40 @@ bearer_token_env_var = "MAILROOM_API_KEY"
 
 Use the `/v1` path on your deployment. Send `Authorization: Bearer <key>` and `Content-Type: application/json` with JSON requests.
 
-- A **product key** (`mr_live_…`) acts on one project. Use a project key for your app.
+- A **product key** (`mr_test_…` or `mr_live_…`) acts on one project. Set `X-Mailroom-Product` to the expected slug so the server rejects an accidental mismatch. The [TypeScript SDK](sdk.md) does this automatically.
 - An **admin key** (`mr_admin_…`) can manage every project. Create it in **Platform settings → Admin API keys**. For product endpoints, add `X-Mailroom-Product: <slug>`.
+
+All scopes support `GET /v1/whoami`. New project keys default to `test`. Existing keys retain full project access. Administrators can use `POST /v1/products/:slug/keys` with `{"name":"backend","scope":"send"}` to choose a scope.
+
+| Scope | Access |
+| --- | --- |
+| `test` | Simulate `/send`, `/emails` and declared `/events`. Simulated email appears in delivery logs. Events do not enroll contacts. Use synthetic data. |
+| `read` | Read project data, including contact details and logs, and preview templates. |
+| `send` | Send auth and direct email and submit real events. Events can update contacts and trigger sequences. |
+| `full` | Read, modify and send within the project. |
 
 API errors include an `error` object with a `code` and a `message`.
 
 ## Retry a send or event
 
-For `POST /v1/send` and `POST /v1/events`, pass a unique `Idempotency-Key` per logical operation (1–255 visible ASCII characters, excluding commas and whitespace). MCP accepts the same value as `idempotency_key`. Never use personal data, an OTP or the API key as the identifier.
+For `POST /v1/send`, `POST /v1/emails` and `POST /v1/events`, pass a unique `Idempotency-Key` per logical operation (1–255 visible ASCII characters, excluding commas and whitespace). MCP accepts the same value as `idempotency_key`. Never use personal data, an OTP or the API key as the identifier. Test and live requests use separate receipts.
 
 The same project, endpoint, key and JSON payload replay the recorded response for 24 hours with `Idempotency-Replayed: true`. Object key order can change. A different payload returns HTTP 409. An in-progress request returns 409 and `Retry-After`. An interrupted request with an unknown outcome requires checking delivery before attempting a new send. Sending without a key retains the original behavior.
+
+## Send a direct transactional email
+
+`POST /v1/emails` accepts a single-recipient subset of the [Resend email request](https://resend.com/docs/api-reference/emails/send-email). Set the API base URL to your Worker origin plus `/v1` and use a Mailroom key. Use a verified `auth.<project-domain>` sender. The delivery provider is configured separately under [Integrations](platform.md).
+
+```json
+{
+  "from": "Example <login@auth.example.test>",
+  "to": ["recipient@example.test"],
+  "subject": "Access requested",
+  "text": "Open the app to review this request."
+}
+```
+
+Provide `text`, `html` or both. Optional `reply_to` takes one address. The response includes `id` and, for simulation, `test: true`. The request limit is 1 MiB. Batch requests, attachments, CC, BCC and scheduling are unsupported on this endpoint. For marketing updates use [campaigns](campaigns.md) or [sequences](automation.md).
 
 ## Send an authentication email
 
@@ -121,6 +145,8 @@ PUT /v1/sequences/onboarding
 Delays: minutes, or `30m`, `2h`, `1d`, `1w`. `GET` returns each step's `id`. Send ids back when editing so people keep their progress: an inserted step is picked up by people who haven't reached it yet; their next send time is recomputed from their last email.
 
 Also: `GET /v1/sequences`, `GET|DELETE /v1/sequences/:key`.
+
+The [automation guide](automation.md) covers conditional steps, event waits, timeouts, conversion windows and `goal_event`.
 
 To email someone at a milestone, use a one-step sequence with a zero delay and an event such as `form.first_submission`.
 

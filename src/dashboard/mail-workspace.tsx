@@ -1,8 +1,8 @@
 import {
   Archive, ArrowLeft, ArrowRight, Bell, ChevronDown, ChevronUp, CornerDownLeft, Forward, Inbox, Mail, MailOpen,
-  Reply, Search, Settings2, ShieldAlert, X,
+  Reply, Search, Settings2, ShieldAlert, SquarePen, Trash2, Undo2, X,
 } from 'lucide-react';
-import { InboxFolders, InboxList, inboxPath, mailLink, mailQuery, messagePath, type InboxStatus, type MailView } from './inbox-views';
+import { folders, InboxFolders, InboxList, inboxPath, mailLink, mailQuery, messagePath, type InboxStatus, type MailView } from './inbox-views';
 import { Flash } from './feedback';
 import { Button, buttonVariants } from './ui/button';
 import { Input } from './ui/input';
@@ -12,13 +12,14 @@ export type MailData = {
   view: MailView;
   enabled: boolean;
   restricted: boolean;
+  support?: boolean;
   stamp: string;
   notice: { ok?: string; err?: string };
   canReply?: boolean;
   canForward?: boolean;
 };
 
-function MailToolbar({ view, enabled, restricted }: MailData) {
+function MailToolbar({ view, enabled, restricted, support }: MailData) {
   const { slug, domain, mailbox, q, unread, status, addresses } = view;
   const base = inboxPath(slug);
   const delivery = restricted ? 'Notifications' : 'Notifications & forwarding';
@@ -31,7 +32,7 @@ function MailToolbar({ view, enabled, restricted }: MailData) {
       <form className="mail-search" method="get" action={base} role="search">
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input key={q ?? ''} name="q" type="search" defaultValue={q} aria-label="Search by sender or subject"
+          <Input key={q ?? ''} name="q" type="search" defaultValue={q} aria-label="Search addresses, subjects and message text"
             placeholder="Search mail" className="h-9 border-transparent bg-muted pr-10 pl-9 text-[13px] focus-visible:bg-background" />
           <Button type="submit" variant="ghost" size="icon-sm" className="absolute top-1 right-1 text-muted-foreground" aria-label="Search mail">
             <CornerDownLeft />
@@ -39,14 +40,15 @@ function MailToolbar({ view, enabled, restricted }: MailData) {
         </div>
         {q && (
           <a className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted"
-            href={mailLink({ ...view, q: undefined })} aria-label="Clear search" title="Clear search"><X className="size-4" /></a>
+            href={mailLink({ ...view, q: undefined, page: undefined })} aria-label="Clear search" title="Clear search"><X className="size-4" /></a>
         )}
         {unread && <input type="hidden" name="unread" value="1" />}
         <div className="mail-filters">
           <NativeSelect aria-label="Folder" name="status" key={status} defaultValue={status}>
-            <option value="inbox">Inbox</option>
-            <option value="archived">Archived</option>
-            <option value="spam">Spam</option>
+            {Object.entries(folders).map(([id, folder]) => <option key={id} value={id}>{folder.label}</option>)}
+            {!!view.labels?.length && <optgroup label="Inbox labels">
+              {view.labels.map(label => <option key={label} value={'label:' + label}>{label}</option>)}
+            </optgroup>}
           </NativeSelect>
           <NativeSelect aria-label="Address" name="mailbox" key={'address-' + mailbox} defaultValue={mailbox || ''}>
             <option value="">All addresses</option>
@@ -55,15 +57,18 @@ function MailToolbar({ view, enabled, restricted }: MailData) {
         </div>
       </form>
       <div className="mail-tools ml-auto flex shrink-0 items-center gap-1">
-        {enabled && (
+        <a className={buttonVariants({ size: 'sm' })} href={base + '/compose'} aria-label="Compose" title="Compose">
+          <SquarePen /><span>Compose</span>
+        </a>
+        {enabled && !support && (
           <a className={buttonVariants({ variant: 'ghost', size: 'sm' })} href={base + '/delivery'} aria-label={delivery} title={delivery}>
             <Bell /><span>{delivery}</span>
           </a>
         )}
-        <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href={inboxPath(slug, { view: 'setup' })}
+        {!support && <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href={inboxPath(slug, { view: 'setup' })}
           aria-label="Inbox settings" title="Inbox settings">
           <Settings2 /><span>Inbox settings</span>
-        </a>
+        </a>}
       </div>
     </div>
   );
@@ -94,8 +99,8 @@ function EmptyReader({ view, enabled }: { view: MailView; enabled: boolean }) {
 function ReadingTools({ view, canReply, canForward }: MailData) {
   const { slug, selected, status, mailbox, q, unread } = view;
   const index = view.rows.findIndex(row => row.id === view.selected);
-  const action = messagePath(slug, selected!) + '/status' + mailQuery({ mailbox, q, unread });
-  const move = (destination: InboxStatus, label: string, Icon: typeof Archive) => (
+  const action = messagePath(slug, selected!) + '/status' + mailQuery({ mailbox, q, unread, page: view.page, label: view.label, status });
+  const move = (destination: InboxStatus | 'restore', label: string, Icon: typeof Archive) => (
     <form method="post" action={action} data-mail-move className="inline-flex">
       <input type="hidden" name="status" value={destination} />
       <Button type="submit" variant="ghost" size="sm" title={label} aria-label={label}>
@@ -114,9 +119,12 @@ function ReadingTools({ view, canReply, canForward }: MailData) {
       {canForward && <a className={buttonVariants({ size: 'sm', variant: 'ghost' })} href="#forward" title="Forward" aria-label="Forward">
         <Forward /><span>Forward</span>
       </a>}
-      {status !== 'inbox' && move('inbox', 'Move to inbox', Inbox)}
-      {status === 'inbox' && move('archived', 'Archive', Archive)}
-      {status !== 'spam' && move('spam', 'Spam', ShieldAlert)}
+      {status === 'trash' ? move('restore', 'Restore', Undo2) : status !== 'sent' && status !== 'drafts' && <>
+        {status !== 'inbox' && move('inbox', 'Move to inbox', Inbox)}
+        {status === 'inbox' && move('archived', 'Archive', Archive)}
+        {status !== 'spam' && move('spam', 'Spam', ShieldAlert)}
+        {move('trash', 'Trash', Trash2)}
+      </>}
       <div className="ml-auto flex gap-0.5">
         {([[-1, 'Newer message', ChevronUp], [1, 'Older message', ChevronDown]] as const).map(([offset, label, Icon]) => {
           const next = index === -1 ? undefined : view.rows[index + offset];
@@ -145,7 +153,7 @@ export function MailWorkspace({ mail, readerHtml }: { mail: MailData; readerHtml
             <ReadingTools {...mail} />
             <p role="alert" data-mail-error hidden className="border-b px-4 py-2 text-sm text-destructive" />
             <div key={view.selected} data-reader-content dangerouslySetInnerHTML={{ __html: readerHtml }} />
-          </> : <EmptyReader view={view} enabled={enabled} />}
+          </> : <EmptyReader view={view} enabled={enabled || !!mail.support} />}
         </section>
       </div>
     </div>

@@ -41,7 +41,10 @@ import { deleteEventType, getEventType, listEventTypes, serializeEventType, upse
 import { productChecklist } from '../services/status';
 import { guide } from '../guide';
 
-export type Vars = { productId: string | null; admin: boolean };
+import type { KeyScope } from '../services/products';
+import { directEmail } from '../services/delivery';
+import { bodyLimit } from 'hono/body-limit';
+export type Vars = { productId: string | null; admin: boolean; scope: KeyScope };
 type C = Context<{ Bindings: Env; Variables: Vars }>;
 
 export const api = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -59,20 +62,34 @@ export const requireApiKey: MiddlewareHandler<{ Bindings: Env; Variables: Vars }
   if (!token) throw new HttpError(401, 'Missing Authorization: Bearer <api key>', 'unauthorized');
   if (c.env.ADMIN_API_KEY && timingSafeEqual(token, c.env.ADMIN_API_KEY)) {
     c.set('admin', true);
+    c.set('scope', 'full');
     c.set('productId', null);
     return next();
   }
-  const row = await c.env.DB.prepare('SELECT id, product_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL')
+  const row = await c.env.DB.prepare('SELECT id, product_id, scope FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL')
     .bind(await sha256(token))
-    .first<{ id: string; product_id: string | null }>();
+    .first<{ id: string; product_id: string | null; scope: KeyScope }>();
   if (!row) throw new HttpError(401, 'Invalid API key', 'unauthorized');
   c.executionCtx.waitUntil(c.env.DB.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?').bind(now(), row.id).run());
   c.set('admin', row.product_id === null);
+  c.set('scope', row.scope);
   c.set('productId', row.product_id);
   return next();
 };
 
 api.use('*', requireApiKey);
+api.use('*', async (c, next) => {
+  const scope = c.get('scope');
+  const route = c.req.path.replace(/^\/v1(?=\/)/, '');
+  const send = c.req.method === 'POST' && ['/send','/events','/emails'].includes(route);
+  const preview = c.req.method === 'POST' && /^\/templates\/[^/]+\/preview$/.test(route);
+  const identity = route === '/whoami' && c.req.method === 'GET';
+  if (!identity && scope !== 'full' && !(scope === 'read' && (c.req.method === 'GET' || preview))
+      && !((scope === 'send' || scope === 'test') && send)) {
+    throw new HttpError(403,'API key scope does not allow this action','forbidden');
+  }
+  await next();
+});
 
 const body = async <T = any>(c: C): Promise<T> => {
   try {
@@ -89,13 +106,34 @@ function requireAdmin(c: C) {
 /** Product keys act on their own product. Admin keys pick one with the X-Mailroom-Product header (slug). */
 async function product(c: C): Promise<Product> {
   const pid = c.get('productId');
-  if (pid) return (await getProductById(c.env, pid))!;
-  const slug = c.req.header('x-mailroom-product') || c.req.query('product');
+  const header = c.req.header('x-mailroom-product');
+  const query = c.req.query('product');
+  if (header && query && header !== query) throw new HttpError(403, 'Wrong project', 'wrong_project');
+  if (pid) {
+    const p = await getProductById(c.env, pid);
+    const expected = header || query;
+    if (!p || (expected && expected !== p.slug)) throw new HttpError(403, 'Wrong project', 'wrong_project');
+    return p;
+  }
+  const slug = header || query;
   if (!slug) throw new HttpError(400, 'Admin keys must name a product: X-Mailroom-Product: <slug>', 'product_required');
   return requireProduct(c.env, slug);
 }
 
 // ---------- Sending ----------
+
+api.get('/whoami', async c => {
+  const p = await product(c);
+  return c.json({ product: { slug: p.slug, name: p.name }, scope: c.get('scope') });
+});
+
+api.post('/emails', bodyLimit({ maxSize: 1024 * 1024 }), async c => {
+  const p = await product(c), input = await body(c);
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(422, 'Provide an email object.');
+  const simulate = c.get('scope') === 'test';
+  return idempotentRequest(c.env,p.id,'send',c.req.header('Idempotency-Key'),
+    input,async () => c.json(await directEmail(c.env,p,input,simulate)), simulate ? 'test-emails' : 'emails');
+});
 
 /**
  * Send one auth email now (sign-in link, code, reset, verification, security alert).
@@ -105,6 +143,7 @@ async function product(c: C): Promise<Product> {
 api.post('/send', async (c) => {
   const p = await product(c);
   const b = await body(c);
+  const simulate = c.get('scope') === 'test';
   return idempotentRequest(c.env, p.id, 'send', c.req.header('Idempotency-Key'), b, async () => {
     if (!b?.template) throw new HttpError(400, '`template` is required', 'template_required');
     const t = await requireTemplate(c.env, p.id, b.template);
@@ -117,6 +156,7 @@ api.post('/send', async (c) => {
     }
     const res = await sendEmail(c.env, p, {
       template: b.template,
+      simulate,
       to: b.to,
       user: b.user,
       locale: b.locale,
@@ -124,17 +164,23 @@ api.post('/send', async (c) => {
       data: b.data,
     });
     return c.json(res, res.status === 'failed' ? 502 : 200);
-  });
+  }, simulate ? 'test-send' : undefined);
 });
 
 /** Something happened in the product. Starts/stops sequences. */
 api.post('/events', async (c) => {
   const p = await product(c);
   const b = await body(c);
+  if (c.get('scope') === 'test') {
+    if (!b?.user?.id || typeof b?.event !== 'string' || !await getEventType(c.env,p.id,b.event))
+      throw new HttpError(400,'Provide a declared event and user id.');
+    return idempotentRequest(c.env, p.id, 'events', c.req.header('Idempotency-Key'), b,
+      async () => c.json({ simulated: true, event: b.event, sequences: [] }), 'test-events');
+  }
   return idempotentRequest(c.env, p.id, 'events', c.req.header('Idempotency-Key'), b, async () => {
     const res = await trackEvent(c.env, p, { event: b?.event, user: b?.user, properties: b?.properties });
     // Zero-delay first steps go out right away instead of waiting for the next cron tick.
-    if (res.sequences.some((s: any) => s.enrolled && s.next_run_at <= now())) c.executionCtx.waitUntil(processDue(c.env, 20));
+    if (res.resumed.length || res.sequences.some((s: any) => s.enrolled && s.next_run_at <= now())) c.executionCtx.waitUntil(processDue(c.env, 20));
     return c.json(res);
   });
 });
@@ -422,8 +468,11 @@ api.post('/products/:slug/setup-link', async (c) => {
 api.post('/products/:slug/keys', async (c) => {
   requireAdmin(c);
   const p = await requireProduct(c.env, c.req.param('slug'));
-  const b = await c.req.json().catch(() => ({}));
-  return c.json(await createApiKey(c.env, p.id, b.name || 'API key'), 201);
+  const b = await body(c);
+  if (!b || typeof b !== 'object' || Array.isArray(b) || (b.name !== undefined && typeof b.name !== 'string')) {
+    throw new HttpError(400, 'Provide a key name and optional scope.');
+  }
+  return c.json(await createApiKey(c.env, p.id, b.name?.trim() || 'API key', b.scope ?? 'test'), 201);
 });
 
 api.post('/setup', async (c) => {

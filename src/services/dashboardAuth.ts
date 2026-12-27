@@ -3,6 +3,11 @@ import { magicLink } from 'better-auth/plugins';
 import type { Env } from '../env';
 import { hmac, normalizeEmail } from '../lib/util';
 import { sendRaw } from './send';
+import { teamAccess } from './access';
+
+export async function canSignIn(env: Env, email: string) {
+  return isAllowedEmail(env, email) || !!await teamAccess(env, email);
+}
 
 export const AUTH_PATH = '/api/auth';
 export const SESSION_SECONDS = 30 * 24 * 60 * 60;
@@ -55,7 +60,7 @@ export async function createDashboardAuth(env: Env, execution?: Pick<ExecutionCo
       user: {
         create: {
           before: async (user) => {
-            if (!user.emailVerified || !isAllowedEmail(env, user.email)) return false;
+            if (!user.emailVerified || !await canSignIn(env, user.email)) return false;
           },
         },
       },
@@ -64,7 +69,7 @@ export async function createDashboardAuth(env: Env, execution?: Pick<ExecutionCo
           before: async (session) => {
             const user = await env.DB.prepare('SELECT email, emailVerified FROM auth_user WHERE id = ?')
               .bind(session.userId).first<{ email: string; emailVerified: number }>();
-            if (!user?.emailVerified || !isAllowedEmail(env, user.email)) return false;
+            if (!user?.emailVerified || !await canSignIn(env, user.email)) return false;
           },
         },
       },
@@ -74,7 +79,7 @@ export async function createDashboardAuth(env: Env, execution?: Pick<ExecutionCo
         expiresIn: LINK_SECONDS,
         storeToken: 'hashed',
         sendMagicLink: async ({ email, token }) => {
-          if (!isAllowedEmail(env, email)) return;
+          if (!await canSignIn(env, email)) return;
           // Mail scanners can GET the confirmation page without using the token.
           const link = `${baseURL}/auth/link/${encodeURIComponent(token)}`;
           if (env.DEV_LOG_MAGIC_LINKS === '1' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(baseURL)) {

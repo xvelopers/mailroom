@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { migrate } from './test-migrations.mjs';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -19,11 +20,7 @@ try {
     AWS_ACCESS_KEY_ID: 'test', AWS_SECRET_ACCESS_KEY: 'test', AWS_REGION: 'us-east-1', SES_CONFIGURATION_SET: 'test',
   };
   const sql = (query, ...values) => DB.prepare(query).bind(...values);
-  for (const migration of (await readdir('migrations')).sort()) {
-    const source = await readFile(path.join('migrations', migration), 'utf8');
-    const statements = source.replace(/--.*$/gm, '').split(';').map((s) => s.trim()).filter(Boolean);
-    await DB.batch(statements.map((s) => DB.prepare(s)));
-  }
+  await migrate(DB);
   await sql("INSERT INTO products(id, slug, domain, name, from_name, created_at, updated_at) VALUES ('demo','demo','demo.example','Demo','Demo',1,1)").run();
   await sql("INSERT INTO inbox_domains(product_id, enabled_at) VALUES ('demo',1)").run();
   await sql("INSERT INTO mailboxes(product_id, local_part, created_at) VALUES ('demo','help',1)").run();

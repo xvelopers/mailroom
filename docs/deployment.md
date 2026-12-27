@@ -1,6 +1,8 @@
 # Deploy Mailroom
 
-For a new installation, [clone Mailroom](../README.md#run-locally) and run `npm ci` with Node.js 24 in the repository root. You can skip the local database and demo steps. For an existing installation, see [Upgrades](#upgrades).
+This guide covers deployment from your computer. For a new installation on `workers.dev` through Workers Builds, follow [Deploy to Cloudflare](deploy-button.md). For an existing installation managed from the command line, see [Upgrades](#upgrades).
+
+For a new installation from the command line, [clone Mailroom](../README.md#run-locally) and run `npm ci` with Node.js 24 in the repository root. You can skip the local database and demo steps.
 
 Have a Cloudflare account with Workers, D1 and R2, an AWS account with SES and SNS in the same region, and access to DNS for your sending domain. Decide where you'll host the dashboard and which administrator email address will receive the first sign-in link.
 
@@ -38,8 +40,11 @@ The wizard writes a Git-ignored `.env.deploy` on your machine. It makes no cloud
 | `ALLOWED_EMAILS` | Comma-separated addresses of trusted dashboard administrators. |
 | `LOGIN_FROM` | A sender verified in the target SES region, optionally with a display name. |
 | `AWS_REGION`, `SES_CONFIGURATION_SET` | SES region and a dedicated configuration set for Mailroom. |
+| `ENABLE_WORKERS_AI` | Optional. Add `ENABLE_WORKERS_AI=1` after running the wizard to enable [AI reply suggestions](inbox-tools.md#optional-ai-suggestions). Omit it to keep suggestions disabled. |
 
-`npm run deploy`, `npm run db:migrate:remote` and `npm run cf -- …` generate an ignored `wrangler.deploy.json` before invoking Wrangler. A custom domain enables a route and disables workers.dev. Deployment also enables the one-minute schedule for sequence delivery, domain verification and cleanup. Wrangler may print non-secret settings, including administrator addresses. Keep deployment logs private.
+On your computer, `npm run deploy`, `npm run db:migrate:remote` and `npm run cf -- …` generate an ignored `wrangler.deploy.json` before invoking Wrangler. Apply remote migrations separately before publishing. The [Workers Builds deployment command](deploy-button.md#opt-in-to-production-deployment) uses the provisioned resources and applies pending migrations automatically. The optional AI switch above applies to the command-line configuration.
+
+A custom domain enables a route and disables workers.dev. The one-minute schedule handles sequences, campaigns, webhook delivery, domain verification and cleanup. Wrangler may print non-secret settings, including administrator addresses. Keep deployment logs private.
 
 ## 3. Prepare the email provider
 
@@ -69,7 +74,9 @@ For a first deployment, create a private `secrets.json` in the repository root u
 }
 ```
 
-`APP_SECRET` protects product login secrets, unsubscribe links and webhook URLs. `BETTER_AUTH_SECRET` protects dashboard sessions. Optional secrets include Google and Cloudflare credentials described below. An optional `ADMIN_API_KEY` grants unrestricted API access. Leave it unset unless you need a bootstrap key.
+`APP_SECRET` protects product login secrets, unsubscribe links, engagement links and webhook URLs. `BETTER_AUTH_SECRET` protects dashboard sessions. Optional secrets include Google and Cloudflare credentials described below. An optional `ADMIN_API_KEY` grants unrestricted API access. Leave it unset unless you need a bootstrap key.
+
+If you enable project integrations, store `RESEND_API_KEY` for Resend delivery and `MAILROOM_INTEGRATIONS` for Stripe and outbound webhook settings as Worker secrets. Configure only the integrations you use. Switching a project's delivery provider leaves dashboard sign-in, inbox messages, replies and manual forwards on SES. Workers AI uses a binding and needs no API key.
 
 First, check the project and preview the deployment locally.
 
@@ -94,7 +101,8 @@ The [Wrangler secrets file](https://developers.cloudflare.com/workers/configurat
 2. Go to **Platform settings → Run one-time setup**. This configures bounce suppression and the SNS feedback feed. Check the **Bounce/complaint feed** status after SNS confirms the subscription.
 3. Choose **New project**. Enter a name, slug, root domain such as `example.com` and default language. Check the domain before selecting **Create project**. Mailroom starts SES setup immediately and can publish DNS records automatically if it has [Cloudflare access](#project-cloudflare-connections) to the zone.
 4. Review **Sending domains**. For `example.com`, the two identities are `auth.example.com` and `updates.example.com`. If setup was interrupted, choose **Set up sending domains**. Add any missing DNS records at your provider, then choose **Check status** to verify both identities.
-5. In **Project settings → API keys**, name a key and select **Create key**. Copy it now. Follow the [REST guide](api.md) or [MCP guide](mcp.md) to check the connection without sending mail.
+5. In **Project settings → API keys**, name a key, choose its permissions and select **Create key**. The default **Test · no delivery** simulates sends. Use **Read only** for the project checklist, **Send only** for live delivery or **Full project** for project management. Copy the key now. Check its identity with `GET /v1/whoami`. See the [REST guide](api.md) or [MCP guide](mcp.md).
+6. To give a teammate inbox access, open **Team**, enter their email address, select **Support** and choose **Save access**. Share the dashboard login URL with them. Mailroom sends no automatic invitation. Reserve `ALLOWED_EMAILS` for administrators who manage every project.
 
 You can send email while keeping your current incoming mail provider. Only [enable an inbox](#inboxes-receiving-mail) if you want Mailroom to receive mail. Review existing MX records before switching providers.
 
@@ -109,7 +117,7 @@ npm run db:migrate:remote
 npm run deploy
 ```
 
-Review the target and pending migrations before applying them. Back up data before schema changes. The deployment keeps existing Worker secrets. Previously applied migration 0010 needs no replay. Existing zone connections remain in D1.
+Review the target and pending migrations before applying them. Back up D1, both private R2 buckets and the original secret values before schema changes. The deployment keeps existing Worker secrets. Migration 0016 adds inbox tools and searchable text. To include older messages in body search, use **Inbox settings → Search older messages → Index next batch** after deployment. [Search and indexing details](inbox-tools.md#find-a-message)
 
 ## Sender logos
 
@@ -117,7 +125,7 @@ In **Project settings → Sender logo**, upload a static BIMI SVG Tiny P/S logo 
 
 ## Changing a domain or deleting a project
 
-These controls require a full dashboard sign-in. A project setup link cannot use them.
+These controls require a platform administrator. Project members and setup links cannot use them.
 
 - **Project settings → Project domain** changes the root domain. The admin API also accepts `PATCH /v1/products/:slug` with `{"domain":"example.com"}`. Mailroom keeps project data and keys, clears the previous Cloudflare connection and replaces both sending identities. Check the reply-to address and app URLs, verify the new domain under **Sending domains**, and turn on **Inbox** again if needed. Mailbox names and old messages are preserved.
 - **Project settings → Delete project** requires the project slug and permanently removes the project, its keys, contacts, messages and other project data. File cleanup covers raw inbox mail and all uploaded sender logos. The scheduled Worker retries interrupted cleanup before the slug can be reused.
@@ -128,7 +136,7 @@ Run `node scripts/test-project-settings.mjs` to exercise these actions with temp
 
 ## Google sign-in
 
-Configure `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in your local `.dev.vars`, or as Worker secrets for a deployed environment. Add `http://localhost:8787/api/auth/callback/google` and `https://mailroom.example.com/api/auth/callback/google` to the Google web client's authorized redirect URIs. The Google provider uses OpenID, email, and basic profile. The signed-in email must be verified by Google and included in `ALLOWED_EMAILS`.
+Configure `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in your local `.dev.vars`, or as Worker secrets for a deployed environment. Add `http://localhost:8787/api/auth/callback/google` and `https://mailroom.example.com/api/auth/callback/google` to the Google web client's authorized redirect URIs, replacing the example hostname with your own. The Google provider uses OpenID, email, and basic profile. Google must verify the signed-in email. Mailroom accepts administrators in `ALLOWED_EMAILS` and users granted a project role under **Team**.
 
 Set `BETTER_AUTH_SECRET` to an independent random value of at least 32 characters. Existing installations with only `APP_SECRET` use a derived dashboard secret until an independent value is set. Changing that value invalidates Better Auth sessions.
 
@@ -144,7 +152,9 @@ For zones in the deployment account you can instead set a scoped `CLOUDFLARE_API
 
 ## Inboxes (receiving mail)
 
-To reply, verify the mailbox or its root domain in the same SES region as the Worker. A sending identity for `auth.example.com` or `updates.example.com` alone does not cover `support@example.com`. Review the recipient in the composer. Replies are plain text and go to the original message's single Reply-To address or sender. Mailroom keeps a private copy in the thread. If SES does not confirm acceptance, check delivery before sending another copy.
+To compose or reply, verify the mailbox or its root domain in the same SES region as the Worker. A sending identity for `auth.example.com` or `updates.example.com` alone does not cover `support@example.com`. Compose and Reply support one recipient, rich text and up to three attachments totaling 5 MB. Replies use the original message's single Reply-To address or sender. Review the recipient before sending. If SES does not confirm acceptance, check delivery before sending another copy.
+
+See [Working in the inbox](inbox-tools.md) for private drafts, saved replies, signatures, team assignments and internal notes. With [optional AI suggestions](inbox-tools.md#optional-ai-suggestions) enabled, choosing **Suggest a reply** shares up to 6,000 characters of the selected email with Cloudflare Workers AI. Review the suggestion before inserting it. Sending requires a separate action.
 
 Open **Inbox → Inbox settings**, enter the first address and turn on the inbox. Mailroom verifies the saved account and exact zone before any DNS writes. When another provider's MX records exist, review the records and confirm the switch. When the first address already has a Cloudflare rule, review and confirm the routing change for that address.
 
@@ -156,13 +166,13 @@ node scripts/deploy-inbox-relay.mjs example-app
 
 The relay streams the original mail into Mailroom over HTTPS with a project-specific secret. Mailroom accepts created addresses, including their plus tags. The relay deployment itself makes no routing or DNS changes. Open **Inbox → Inbox settings** after deployment to activate and verify the rules.
 
-- Raw messages go to the private R2 bucket configured as `INBOX_BUCKET`. Never attach a public domain to it.
+- Raw messages go to the private R2 bucket configured as `INBOX_BUCKET`. Never attach a public domain to it. D1 stores searchable text, private drafts, team notes and sent copies. Protect database exports accordingly.
 - Locally, deliver a test message with `curl -X POST 'http://localhost:8787/cdn-cgi/local/email?from=a@example.com&to=hello%40yourdomain' --data-binary @message.eml`.
 - Run `node scripts/test-project-cloudflare.mjs` to exercise project authorization, zone access, Inbox cutover, and relay delivery with a local database and simulated Cloudflare API.
 
 ## Inbox notifications and forwarding
 
-Apply migrations 0013 and 0014 before deploying this version. All features start off. Open **Inbox → Notifications & forwarding** once receiving is configured.
+Apply all pending migrations before deploying. Browser notifications and automatic forwarding start disabled. Once receiving is configured, sign in as an administrator and open **Inbox → Notifications & forwarding**.
 
 ### Browser notifications
 

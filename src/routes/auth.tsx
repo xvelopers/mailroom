@@ -12,7 +12,8 @@ import { documentHtml, Layout } from '../dashboard/layout';
 import { Brand } from '../dashboard/shell';
 import { getProductById } from '../services/products';
 import { peekSetupLink, useSetupLink } from '../services/setupLinks';
-import { AUTH_PATH, createDashboardAuth, dashboardSessionCookie, googleSignInEnabled, isAllowedEmail, SESSION_SECONDS } from '../services/dashboardAuth';
+import { AUTH_PATH, canSignIn, createDashboardAuth, dashboardSessionCookie, googleSignInEnabled, isAllowedEmail, SESSION_SECONDS } from '../services/dashboardAuth';
+import { teamAccess } from '../services/access';
 import { isEmail, normalizeEmail, now, randomString, sha256 } from '../lib/util';
 
 const COOKIE = 'mr_session';
@@ -26,9 +27,13 @@ export async function dashboardSession(c: Context<{ Bindings: Env; Variables: an
   if (authCookie) {
     const better = await createDashboardAuth(c.env);
     const session = await better.api.getSession({ headers: c.req.raw.headers });
-    if (session?.user.emailVerified && isAllowedEmail(c.env, session.user.email)) {
+    if (session?.user.emailVerified) {
+      const admin = isAllowedEmail(c.env, session.user.email);
+      const slug = c.req.path.startsWith('/p/') ? c.req.path.split('/')[2] : undefined;
+      const access = admin ? null : await teamAccess(c.env, session.user.email, slug);
+      if (!admin && !access) return null;
       return {
-        email: session.user.email, productId: null, sessionHash: await sha256(authCookie),
+        email: session.user.email, productId: access?.productId ?? null, role: access?.role, sessionHash: await sha256(authCookie),
         pushSession: { authId: session.session.id, legacyId: null, expiresAt: new Date(session.session.expiresAt).getTime() },
       };
     }
@@ -178,7 +183,7 @@ auth.post('/login', async (c) => {
   if (!isSameOrigin(c)) return c.text('Bad origin', 403);
   const form = await c.req.parseBody();
   const email = normalizeEmail(String(form.email || ''));
-  if (isEmail(email) && isAllowedEmail(c.env, email)) {
+  if (isEmail(email) && await canSignIn(c.env, email)) {
     const response = await authRequest(c, '/sign-in/magic-link', { email });
     if (response.status >= 500) console.error('Better Auth could not start an email sign-in', response.status);
   }

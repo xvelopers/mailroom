@@ -1,4 +1,5 @@
-import type { Contact, Env, Product, Stream } from '../env';
+import type { Contact, Env, Product, Stream, Template, TemplateVariant } from '../env';
+import { deliver, prepareEngagement } from './delivery';
 import { AwsError, sesSend } from '../lib/aws';
 import { htmlToText } from '../lib/render';
 import { HttpError, isEmail, newId, normalizeEmail, now, parseJson, signToken } from '../lib/util';
@@ -8,6 +9,9 @@ import { fromAddress } from './products';
 import { listVariants, pickVariant, renderVariant, requireTemplate } from './templates';
 
 export interface SendInput {
+  track?: boolean;
+  campaignContent?: { template: Template; variants: TemplateVariant[] };
+  simulate?: boolean;
   template: string;
   /** Recipient email. Optional if `user` has an email or is a known contact. */
   to?: string;
@@ -26,7 +30,7 @@ export interface SendInput {
 
 export interface SendResult {
   id: string;
-  status: 'sent' | 'suppressed' | 'failed';
+  status: 'sent' | 'suppressed' | 'failed' | 'simulated';
   reason?: string;
   ses_message_id?: string;
   to: string;
@@ -48,19 +52,20 @@ async function isSuppressed(env: Env, productId: string, email: string, stream: 
 }
 
 export async function sendEmail(env: Env, product: Product, input: SendInput): Promise<SendResult> {
-  const template = await requireTemplate(env, product.id, input.template);
+  const template = input.campaignContent?.template ?? await requireTemplate(env, product.id, input.template);
+  if (template.product_id !== product.id) throw new HttpError(403, 'Wrong project');
   const stream: Stream = template.stream;
 
   let contact = input.contact ?? null;
-  if (!contact && input.user) contact = await upsertContact(env, product.id, { ...input.user, email: input.user.email ?? input.to });
+  if (!contact && input.user && !input.simulate) contact = await upsertContact(env, product.id, { ...input.user, email: input.user.email ?? input.to });
   if (!contact && stream === 'updates') {
     if (!isEmail(input.to)) throw new HttpError(400, 'Provide `user` or a valid `to` email', 'recipient_required');
     contact = await upsertContact(env, product.id, { email: input.to });
   }
-  const to = normalizeEmail(input.to || contact?.email || '');
+  const to = normalizeEmail(input.to || contact?.email || (input.simulate && input.user?.email) || '');
   if (!isEmail(to)) throw new HttpError(400, 'Provide `to` or `user.email`', 'recipient_required');
 
-  const variants = await listVariants(env, template.id);
+  const variants = input.campaignContent?.variants ?? await listVariants(env, template.id);
   const locale = input.locale || contact?.locale || product.default_locale;
   const chosen = pickVariant(variants, locale, input.variant, product.default_locale);
   if (!chosen) throw new HttpError(400, `Template "${template.key}" has no content yet`, 'template_empty');
@@ -80,7 +85,7 @@ export async function sendEmail(env: Env, product: Product, input: SendInput): P
       .run();
   const base = { id: msgId, to, template: template.key, locale: chosen.locale, variant: chosen.variant };
 
-  const suppressed = await isSuppressed(env, product.id, to, stream);
+  const suppressed = input.simulate ? null : await isSuppressed(env, product.id, to, stream);
   if (suppressed) {
     await log('suppressed', { error: `suppressed: ${suppressed}` });
     return { ...base, status: 'suppressed', reason: suppressed };
@@ -101,9 +106,13 @@ export async function sendEmail(env: Env, product: Product, input: SendInput): P
     preferences_url: prefs ?? '',
     ...(input.data || {}),
   };
-  const login = await loginRenderOptions(env, product, [chosen.subject, chosen.html, chosen.text], contact?.external_id, input.test ? 'fake' : 'real');
+  const login = await loginRenderOptions(env, product, [chosen.subject, chosen.html, chosen.text], contact?.external_id, input.test || input.simulate ? 'fake' : 'real');
   const rendered = renderVariant(chosen, data, login);
   const text = rendered.text || (rendered.html ? htmlToText(rendered.html) : '');
+  if (input.simulate) {
+    await log('simulated', {});
+    return { ...base, status: 'simulated' };
+  }
 
   const headers: Record<string, string> = {};
   if (unsub) {
@@ -111,12 +120,16 @@ export async function sendEmail(env: Env, product: Product, input: SendInput): P
     headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
   }
   try {
-    const ses = await sesSend(env, {
+    const html = stream === 'updates' && !input.test && rendered.html
+      ? await prepareEngagement(env, product, msgId, rendered.html, input.track, [unsub, prefs])
+      : rendered.html;
+    const ses = await deliver(env, product, {
       from: from.header,
       to,
       replyTo: template.reply_to || product.reply_to,
       subject: rendered.subject,
-      html: rendered.html,
+      html,
+      retries: input.campaignContent ? 0 : undefined,
       text,
       headers,
       tags: { mr_product: product.slug, mr_stream: stream, mr_template: template.key, mr_message: msgId },

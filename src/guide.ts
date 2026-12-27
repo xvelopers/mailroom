@@ -9,9 +9,9 @@ Mailroom sends an app's email. The app reports **what happened** and **who the u
 Base URL: ${baseUrl}/v1 · Header: \`Authorization: Bearer <MAILROOM_API_KEY>\` · JSON in and out · Errors: \`{ "error": { "code", "message" } }\`
 
 ## Start here
-This guide is all you need; nothing project-specific is written anywhere else. Your product, its sending domains, senders and current setup come from the API.
-1. Call \`get_status\` (or \`GET /v1/checklist\`): the product, its senders, what's set up and what's left, each with its fix.
-2. If sending domains aren't verified, stop and ask the person: they verify them in the Mailroom dashboard (a product key can't).
+1. Call \`verify_project\` with the expected product slug or \`GET /v1/whoami\` with the X-Mailroom-Product header. Stop on a mismatch.
+2. Check the returned scope. Test keys simulate sends and events. Send keys can trigger real email. Read keys can inspect data and preview templates. Full keys can configure the project and send.
+3. With read or full access, call \`get_status\` or \`GET /v1/checklist\` for sending domains, templates and outstanding setup. Domain verification requires the dashboard or an administrator.
 
 ## How to integrate an app, step by step
 1. **Find every email the app sends today** (search the code for the mail provider, "send", "email", templates/copy files, cron jobs) or plans to send. For each: who gets it, when, which languages, which versions, where its copy lives, sender and reply-to, any unsubscribe handling.
@@ -179,10 +179,10 @@ This page only says how to get started. The full integration guide comes with an
 
 ## What you need before you can use it
 1. **A product for this app in Mailroom, with its sending domains verified.** Only the person can do this, in the Mailroom dashboard. You can't create or verify it.
-2. **A product API key** (it starts with \`mr_live_\`). The person creates it on the product's page in the dashboard and puts it in the app's environment:
+2. **A product API key**. Start with a test key for simulations. An administrator can create dedicated read, send or full keys under Project settings. Store the key in the server environment.
    \`\`\`
    MAILROOM_URL=${baseUrl}
-   MAILROOM_API_KEY=mr_live_…
+   MAILROOM_API_KEY=mr_test_…
    \`\`\`
    Look for these in the project's env files (\`.env\`, \`.dev.vars\`, secrets config). Use the key without printing or committing it. It only reaches this one product.
 
@@ -202,10 +202,10 @@ This page only says how to get started. The full integration guide comes with an
   \`\`\`
 If the MCP tools don't show up until a restart, use the REST route below meanwhile.
 
-**Without MCP.** \`GET ${baseUrl}/v1/guide\` with \`Authorization: Bearer $MAILROOM_API_KEY\` returns the full guide as text. The API is under \`${baseUrl}/v1\`.
+**Without MCP.** With read or full access, \`GET ${baseUrl}/v1/guide\` with \`Authorization: Bearer $MAILROOM_API_KEY\` returns the full guide as text. The API is under \`${baseUrl}/v1\`.
 
 ## Then
-Run \`get_status\` (MCP) or \`GET /v1/checklist\`. Confirm that \`product.slug\` matches the intended project before making changes. Use \`get_contact_timeline\` for one recipient's delivery history and preferences. Use a unique \`idempotency_key\` for each event or send and keep it stable across retries.
+Run \`verify_project\` (MCP) or \`GET /v1/whoami\`. Check the returned scope and project slug before making changes. Supply the expected slug with each request using the MCP product argument or the X-Mailroom-Product header. Use a unique \`idempotency_key\` for each event or send and keep it stable across retries.
 
 ## Sign-in links in emails
 Templates can include a link that signs the user in and opens a page: \`{{ login_url "/path" }}\` (expires in 7 days) or \`{{ login_url "/path" days=3 }}\`. Mailroom renders

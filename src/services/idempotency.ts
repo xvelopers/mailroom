@@ -24,6 +24,7 @@ function canonicalBody(body: unknown) {
 export async function idempotentRequest(
   env: Env, productId: string, operation: 'send' | 'events', key: string | undefined, body: unknown,
   run: () => Promise<Response>,
+  namespace?: 'test-send' | 'emails' | 'test-emails' | 'test-events',
 ): Promise<Response> {
   if (key === undefined) return run();
   if (!/^[\x21-\x7e]{1,255}$/.test(key) || key.includes(',')) {
@@ -31,7 +32,7 @@ export async function idempotentRequest(
   }
 
   // A plain payload hash would allow guessing short verification codes from a database dump.
-  const keyHash = await hmac(env.APP_SECRET, `mailroom:key:${productId}:${operation}:${key}`);
+  const keyHash = await hmac(env.APP_SECRET, `mailroom:key:${productId}:${namespace ?? operation}:${key}`);
   const requestHash = await hmac(env.APP_SECRET, `mailroom:request:${keyHash}:${canonicalBody(body)}`);
   const responseKey = await hmac(env.APP_SECRET, `mailroom:receipt:${requestHash}`);
   const scope = [productId, operation, keyHash];

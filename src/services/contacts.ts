@@ -10,7 +10,7 @@ export interface ContactInput {
 }
 
 /** Find by external id, else by email; create if missing; keep email/locale/attributes fresh. */
-export async function upsertContact(env: Env, productId: string, input: ContactInput): Promise<Contact> {
+export async function upsertContact(env: Env, productId: string, input: ContactInput, options: { explicitTopicsOnCreate?: boolean } = {}): Promise<Contact> {
   const externalId = input.id == null || input.id === '' ? null : String(input.id);
   const email = input.email ? normalizeEmail(input.email) : null;
   if (email && !isEmail(email)) throw new HttpError(400, `Invalid email "${input.email}"`, 'invalid_email');
@@ -28,9 +28,10 @@ export async function upsertContact(env: Env, productId: string, input: ContactI
       locale: input.locale || null,
       attributes: JSON.stringify(input.attributes || {}),
       unsubscribed_all: 0,
+      explicit_topics_only: options.explicitTopicsOnCreate ? 1 : 0,
     };
-    await env.DB.prepare('INSERT INTO contacts (id, product_id, external_id, email, locale, attributes, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)')
-      .bind(c.id, productId, externalId, email, c.locale, c.attributes, t, t)
+    await env.DB.prepare('INSERT INTO contacts (id, product_id, external_id, email, locale, attributes, explicit_topics_only, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
+      .bind(c.id, productId, externalId, email, c.locale, c.attributes, c.explicit_topics_only, t, t)
       .run();
     return c;
   }
@@ -58,9 +59,10 @@ export async function findContact(env: Env, productId: string, idOrEmail: string
 
 export async function isSubscribed(env: Env, contact: Contact, topic: string | null): Promise<boolean> {
   if (contact.unsubscribed_all) return false;
-  if (!topic) return true;
+  if (!topic) return !contact.explicit_topics_only;
   const row = await env.DB.prepare('SELECT subscribed FROM contact_topics WHERE contact_id = ? AND topic = ?').bind(contact.id, topic).first<number>('subscribed');
   if (row != null) return row === 1;
+  if (contact.explicit_topics_only) return false;
   const def = await env.DB.prepare('SELECT default_subscribed FROM topics WHERE product_id = ? AND key = ?')
     .bind(contact.product_id, topic)
     .first<number>('default_subscribed');

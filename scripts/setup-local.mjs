@@ -3,10 +3,29 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 import { newPushKeys } from './push-keys.mjs';
 
-const template = readFileSync(new URL('../.dev.vars.example', import.meta.url), 'utf8');
-const contents = template.replace(/^(APP_SECRET|BETTER_AUTH_SECRET)=$/gm,
-  (_, name) => name + '=' + randomBytes(32).toString('base64url'))
-  .replace(/^INBOX_PUSH_KEYS=$/gm, () => 'INBOX_PUSH_KEYS=' + newPushKeys());
+// Cloudflare reads .dev.vars.example for production secret prompts. Keep
+// development settings and optional integrations out of that file.
+const contents = `APP_URL=http://localhost:8787
+ALLOWED_EMAILS=admin@example.test
+DEV_LOG_MAGIC_LINKS=1
+APP_SECRET=${randomBytes(32).toString('base64url')}
+BETTER_AUTH_SECRET=${randomBytes(32).toString('base64url')}
+INBOX_PUSH_KEYS=${newPushKeys()}
+
+# Optional integrations. Local development works without these.
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+CLOUDFLARE_CLIENT_ID=
+CLOUDFLARE_CLIENT_SECRET=
+CLOUDFLARE_CONNECTION_KEY=
+CLOUDFLARE_API_TOKEN=
+INBOX_ACCOUNT_ID=
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+ADMIN_API_KEY=
+RESEND_API_KEY=
+MAILROOM_INTEGRATIONS=
+`;
 try {
   writeFileSync(new URL('../.dev.vars', import.meta.url), contents, { flag: 'wx', mode: 0o600 });
   console.log('Created .dev.vars with fresh local secrets. Sign in as admin@example.test.');

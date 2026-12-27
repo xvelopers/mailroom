@@ -1,0 +1,283 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { getPlatformProxy } from 'wrangler';
+import { migrate } from './test-migrations.mjs';
+
+const platform = await getPlatformProxy({ persist: false, remoteBindings: false });
+const temp = await mkdtemp(path.join(tmpdir(), 'mailroom-campaigns-'));
+const realFetch = globalThis.fetch;
+try {
+  const { DB } = platform.env;
+  const sql = (query, ...values) => DB.prepare(query).bind(...values);
+  await migrate(DB);
+  const outfile = path.join(temp, 'mailroom.mjs');
+  await build({
+    stdin: {
+      contents: "export { default } from './src/index'; export * from './src/services/campaigns'; export { importContacts } from './src/services/contactCsv';",
+      resolveDir: process.cwd(), loader: 'ts',
+    },
+    outfile, bundle: true, platform: 'node', format: 'esm',
+    banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+  });
+  const { default: worker, processCampaigns, campaignMetrics, getCampaign, importContacts } = await import(pathToFileURL(outfile));
+  const origin = 'https://mailroom.example';
+  const env = {
+    DB, APP_URL: origin, APP_SECRET: 'test-secret', ALLOWED_EMAILS: 'admin@example.test',
+    AWS_ACCESS_KEY_ID: 'test', AWS_SECRET_ACCESS_KEY: 'test', AWS_REGION: 'us-east-1', SES_CONFIGURATION_SET: 'test',
+  };
+  const sent = [];
+  let providerStatus = 200;
+  globalThis.fetch = async request => {
+    assert.equal(request.url, 'https://email.us-east-1.amazonaws.com/v2/email/outbound-emails');
+    sent.push(await request.json());
+    return Response.json(providerStatus === 200 ? { MessageId: 'ses-' + sent.length } : { message: 'Temporary provider problem' }, { status: providerStatus });
+  };
+
+  for (const id of ['one', 'two']) {
+    await DB.batch([
+      sql('INSERT INTO products(id,slug,name,domain,from_name,created_at,updated_at) VALUES (?,?,?,?,?,1,1)', id,id,id,id + '.example',id),
+      sql('INSERT INTO sessions(id_hash,email,expires_at,created_at,product_id) VALUES (?,?,?,?,?)',
+        createHash('sha256').update(id).digest('hex'), 'admin@example.test', Date.now() + 600000, Date.now(), id),
+      sql("INSERT INTO event_types(id,product_id,name,created_at,updated_at) VALUES (?,?,'purchase',1,1)",id,id),
+      sql("INSERT INTO topics(id,product_id,key,name,created_at) VALUES (?,?,'news','News',1)",id,id),
+    ]);
+  }
+  await DB.batch([
+    sql("INSERT INTO templates(id,product_id,key,name,stream,topic,created_at,updated_at) VALUES ('t','one','monthly','Monthly','updates','news',1,1)"),
+    sql("INSERT INTO templates(id,product_id,key,name,stream,created_at,updated_at) VALUES ('auth','one','auth','Sign-in','auth',1,1)"),
+    sql("INSERT INTO contacts(id,product_id,email,created_at,updated_at) VALUES ('other','two','private@example.test',1,1)"),
+    ...['default','beta'].map(v => sql(`INSERT INTO template_variants(id,template_id,locale,variant,subject,html,updated_at)
+      VALUES (?,'t','en',?,?,?,1)`,v,v,'Hello ' + v,'<a href="https://one.example/news">News</a>')),
+  ]);
+
+  const request = (url, fields, session = 'one', site = origin) => worker.fetch(new Request(origin + url, {
+    headers: { cookie: 'mr_session=' + session, origin: site, accept: 'application/vnd.mailroom.dashboard+json' },
+    ...(fields && { method: 'POST', body: fields instanceof FormData ? fields : new URLSearchParams(fields) }),
+  }), env);
+  async function submit(url, fields, success = true) {
+    const res = await request(url, fields);
+    assert.equal(res.status, 302);
+    const redirect = new URL(res.headers.get('location'), origin);
+    assert.ok(redirect.searchParams.has(success ? 'ok' : 'err'), redirect.href);
+    return redirect;
+  }
+  async function page(url) {
+    const res = await request(url);
+    assert.equal(res.status, 200);
+    return (await res.json()).html;
+  }
+
+  const segments = '/p/one/segments';
+  const campaigns = '/p/one/campaigns';
+  const upload = (body, ok = true) => {
+    const data = new FormData();
+    data.append('file', new Blob([body], { type: 'text/csv' }), 'contacts.csv');
+    return submit(segments + '/import', data, ok);
+  };
+  const email = n => `user${n}@example.test`;
+  const contact = n => sql("SELECT * FROM contacts WHERE product_id='one' AND email=?",email(n)).first();
+  assert.equal((await request(segments, {}, 'one', 'https://elsewhere.example')).status, 403);
+  assert.equal((await request(campaigns, null, 'two')).status, 403);
+  assert.equal((await request(segments + '/contacts.csv', null, 'two')).status, 403);
+  assert.equal((await request(campaigns, null, 'expired')).status, 302);
+  await upload('email\r\n' + email(1) + '\r\nbad', false);
+  await upload('email,plan\r\n' + email(1) + ',"free', false);
+  await assert.rejects(importContacts(env, 'one', 'email,external_id\n' + email(1) + ',owner', false), /project managers/);
+  assert.equal(await contact(1), null);
+  await upload(['email,external_id,locale,plan,name,unsubscribed_all',
+    ...Array.from({ length: 10 }, (_, n) => `${email(n)},${n === 9 ? '=9' : n},en,${n === 9 ? 'paid' : 'free'},"Last, ""First""\nLine",${n === 8 ? 1 : 0}`),
+  ].join('\r\n'));
+  assert.equal(JSON.parse((await contact(0)).attributes).name, 'Last, "First"\nLine');
+  await upload('email,external_id,locale\nnew@example.test,new,en\n' + email(0) + ',other,en', false);
+  assert.equal(await DB.prepare("SELECT COUNT(*) n FROM contacts WHERE product_id='one'").first('n'), 10);
+  await upload('email,unsubscribed_all,city\n' + email(8) + ',0,Example');
+  assert.equal((await contact(8)).unsubscribed_all, 1);
+  assert.equal(JSON.parse((await contact(8)).attributes).plan, 'free');
+  const csv = await (await request(segments + '/contacts.csv')).text();
+  assert.match(csv, /"'=9"/);
+  assert.doesNotMatch(csv, /private@example/);
+  await upload(csv);
+  assert.equal((await contact(9)).external_id, '=9');
+
+  await submit(segments, { name: 'Unknown', event: 'missing' }, false);
+  const saved = await submit(segments, { name: 'Free', locale: 'EN', attribute: 'plan', value: 'free' });
+  const segment = saved.searchParams.get('id');
+  const selected = await page(segments + '?id=' + segment);
+  assert.match(selected, /user0@example/);
+  assert.doesNotMatch(selected, /user9@example|private@example/);
+  assert.doesNotMatch(await (await request(segments + '/contacts.csv?id=' + segment)).text(), /user9@example/);
+  assert.match(await page(campaigns), /Monthly/);
+  for (const path of ['/new','/new?template=','/new?template=%20']) {
+    const res = await request(campaigns + path);
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), campaigns);
+  }
+  const compose = async (template = 'monthly') => {
+    const html = await page(campaigns + '/new?template=' + template);
+    assert.match(html, /Version B/);
+    if (template === 'monthly') assert.match(html, /value="explicit" selected="">Only explicit opt-ins/);
+    const nonce = html.match(/name="nonce" value="([^"]+)"/)?.[1];
+    assert.ok(nonce);
+    return nonce;
+  };
+  const details = { name: 'June', template: 'monthly', nonce: await compose(), consent: 'preferences',
+    segment, a: 'default', b: 'beta', goal: 'purchase', track: '1' };
+  const freshDraft = async data => (await submit(campaigns, { ...data, nonce: await compose(data.template) })).pathname;
+  await submit(campaigns, { ...details, nonce: '' }, false);
+  await submit(campaigns, { ...details, template: 'auth' }, false);
+  await submit(campaigns, { ...details, b: 'default' }, false);
+  await submit(campaigns, { ...details, segment: 'missing' }, false);
+  await sql("INSERT INTO suppressions VALUES ('*',?,'bounce',NULL,1)", email(7)).run();
+  const [created, duplicate] = await Promise.all([submit(campaigns, details), submit(campaigns, details)]);
+  const draft = created.pathname;
+  assert.equal(duplicate.pathname, draft);
+  assert.equal(await DB.prepare('SELECT COUNT(*) n FROM campaigns').first('n'), 1);
+  const id = draft.split('/').pop();
+  const campaign = await getCampaign(env, 'one', id);
+  const metrics = () => campaignMetrics(env, campaign);
+  const status = () => sql('SELECT status FROM campaigns WHERE id=?', id).first('status');
+  const tick = () => processCampaigns(env);
+  assert.equal(await status(), 'draft');
+  assert.equal(await tick(), 0);
+  assert.deepEqual((await metrics()).map(r => r.eligible).sort(), [3,4]);
+  assert.match(await page(draft), /Schedule campaign/);
+  assert.match(await page(draft), /Suppressed/);
+  assert.equal((await request(draft.replace('/one/', '/two/'), null, 'two')).status, 404);
+  await submit(draft + '/schedule', { when: '' }, false);
+  await submit(draft + '/schedule', { confirm: '1', when: '2000-01-01T00:00' }, false);
+  const start = { confirm: '1', when: new Date(Date.now() + 86400000).toISOString().slice(0,16) };
+  await Promise.all([submit(draft + '/schedule', start), submit(draft + '/schedule', start)]);
+  await submit(draft + '/schedule', { confirm: '1', when: '' });
+  assert.equal((await getCampaign(env,'one',id)).scheduled_at, Date.parse(start.when + 'Z'));
+  assert.equal(await tick(), 0);
+  assert.equal(sent.length, 0);
+
+  // The eligible snapshot cannot grow. Later suppressions, changed addresses,
+  // changed attributes, topic opt-outs and global opt-outs must still win.
+  await DB.batch([
+    sql('UPDATE campaigns SET scheduled_at=1 WHERE id=?', id),
+    sql("UPDATE template_variants SET subject='Changed after review'"),
+    sql("INSERT INTO suppressions VALUES ('one',?,'manual',NULL,1)", email(2)),
+    sql("UPDATE contacts SET unsubscribed_all=1 WHERE email=?", email(3)),
+    sql("INSERT INTO contact_topics VALUES (?,'news',0,1)", (await contact(4)).id),
+    sql("UPDATE contacts SET email='moved@example.test' WHERE email=?", email(5)),
+    sql("UPDATE contacts SET attributes='{}' WHERE email=?", email(6)),
+    sql("UPDATE contacts SET unsubscribed_all=0 WHERE email=?", email(8)),
+  ]);
+  assert.deepEqual((await Promise.all([tick(),tick()])).sort(), [0,7]);
+  assert.equal(await status(), 'completed');
+  assert.deepEqual(sent.map(s => s.Destination.ToAddresses[0]).sort(), [email(0),email(1)]);
+  assert.equal((await metrics()).reduce((n,r) => n + r.suppressed, 0), 5);
+  for (const message of sent) {
+    assert.match(message.Content.Simple.Subject.Data, /^Hello (default|beta)$/);
+    assert.ok(message.Content.Simple.Headers.some(h => h.Name === 'List-Unsubscribe'));
+  }
+  const tracked = [...sent[0].Content.Simple.Body.Html.Data.matchAll(/https:\/\/mailroom\.example\/engage\/[^"]+/g)];
+  assert.equal(tracked.length, 2);
+  for (const [url] of tracked) {
+    const res = await worker.fetch(new Request(url), env);
+    assert.ok([200,302].includes(res.status));
+  }
+  const recipient = await sql("SELECT id FROM contacts WHERE product_id='one' AND email=?",sent[0].Destination.ToAddresses[0]).first('id');
+  const second = await sql("SELECT id FROM contacts WHERE product_id='one' AND email=?",sent[1].Destination.ToAddresses[0]).first('id');
+  const event = (id, person, time, project = 'one') => sql("INSERT INTO events VALUES (?,?,?,'purchase','{}',?)",id,project,person,time);
+  await DB.batch([
+    event('first',recipient,Date.now()), event('again',recipient,Date.now()),
+    event('early',second,1), event('wrong',second,Date.now(),'two'),
+    sql("UPDATE messages SET status='delivered' WHERE contact_id=?", recipient),
+  ]);
+  const totals = await metrics();
+  for (const key of ['sent','delivered','opened','clicked','converted']) {
+    assert.equal(totals.reduce((n,r) => n + r[key], 0), key === 'sent' ? 2 : 1, key);
+  }
+  assert.match(await page(draft), /Split test results/);
+  const buyers = await submit(segments, { name: 'Buyers', event: 'purchase', days: '7', activity: 'clicked', topic: 'news' });
+  const sample = await page(segments + '?id=' + buyers.searchParams.get('id'));
+  assert.ok(sample.includes(sent[0].Destination.ToAddresses[0]));
+  assert.ok(!sample.includes(sent[1].Destination.ToAddresses[0]));
+
+  const instant = { confirm: '1', when: '' };
+  const later = { ...details, segment: buyers.searchParams.get('id'), b: '', track: '' };
+  const cancelled = await freshDraft(later);
+  await submit(cancelled + '/schedule', instant);
+  await submit(cancelled + '/cancel', {});
+  await submit(cancelled + '/cancel', {});
+  await submit(cancelled + '/schedule', instant, false);
+  const retry = await freshDraft(later);
+  await submit(retry + '/schedule', instant);
+  assert.equal(await tick(), 0, 'Shared budget must apply to the next campaign');
+  const release = () => DB.prepare('UPDATE campaign_clock SET next_at=0').run();
+  await release();
+  providerStatus = 503;
+  assert.equal(await tick(), 1);
+  assert.equal(sent.length, 3, 'A provider error must not trigger a retry');
+  assert.doesNotMatch(sent.at(-1).Content.Simple.Body.Html.Data, /engage/);
+  assert.match(await page(retry), /Check delivery logs/);
+  await release();
+  assert.equal(await tick(), 0);
+  assert.equal(sent.length, 3);
+
+  // A crash after the claim could have happened after the provider accepted
+  // the message. An expired claim must be reported without another network call.
+  const interrupted = await freshDraft(later);
+  const interruptedId = interrupted.split('/').pop();
+  await submit(interrupted + '/schedule', instant);
+  await sql("UPDATE campaign_recipients SET status='sending',claimed_at=1 WHERE campaign_id=?", interruptedId).run();
+  assert.equal(await tick(), 0);
+  assert.equal(sent.length, 3);
+  assert.equal(await sql('SELECT status FROM campaign_recipients WHERE campaign_id=?',interruptedId).first('status'), 'uncertain');
+
+  // A later matching campaign takes credit for subsequent purchases only.
+  await release();
+  providerStatus = 200;
+  const repeat = await freshDraft(later);
+  await submit(repeat + '/schedule', instant);
+  assert.equal(await tick(), 1);
+  const repeatCampaign = await getCampaign(env, 'one', repeat.split('/').pop());
+  assert.equal((await campaignMetrics(env, repeatCampaign))[0].converted, 0);
+  await event('next', recipient, Date.now()).run();
+  assert.equal((await campaignMetrics(env, repeatCampaign))[0].converted, 1);
+  await DB.prepare("DELETE FROM events WHERE id IN ('first','again')").run();
+  assert.equal((await metrics()).reduce((n,r) => n + r.converted, 0), 0);
+
+  // Embedded signup contacts require explicit consent even on default-on topics.
+  await upload('email,explicit_topics_only\n' + email(9) + ',1');
+  await upload('email,explicit_topics_only\n' + email(9) + ',0');
+  assert.equal((await contact(9)).explicit_topics_only, 1);
+  await upload(await (await request(segments + '/contacts.csv')).text());
+  assert.equal((await contact(9)).explicit_topics_only, 1);
+  const paid = (await submit(segments, { name: 'Paid', attribute: 'plan', value: 'paid' })).searchParams.get('id');
+  const news = (await submit(segments, { name: 'News', topic: 'news' })).searchParams.get('id');
+  const topicAudience = () => page(segments + '?id=' + news);
+  assert.doesNotMatch(await topicAudience(), /user9@example/);
+  const widget = { ...later, segment: paid };
+  assert.match(await page(await freshDraft(widget)), /No topic consent/);
+  assert.match(await page(await freshDraft({ ...details, consent: 'explicit' })), /No topic consent/);
+  await DB.batch([
+    sql("INSERT INTO contact_topics VALUES (?,'news',1,1)", (await contact(9)).id),
+    sql("INSERT INTO templates(id,product_id,key,name,stream,created_at,updated_at) VALUES ('g','one','general','General','updates',1,1)"),
+    sql("INSERT INTO template_variants(id,template_id,locale,variant,subject,text,updated_at) VALUES ('vg','g','en','default','Hello','Hello',1)"),
+  ]);
+  assert.match(await topicAudience(), /user9@example/);
+  const general = await freshDraft({ ...widget, template: 'general' });
+  assert.match(await page(general), /Topic-specific consent only/);
+  await submit(general + '/schedule', instant, false);
+  const subscribed = await freshDraft({ ...widget, consent: 'explicit' });
+  await submit(subscribed + '/schedule', instant);
+  await sql("DELETE FROM contact_topics WHERE contact_id=? AND topic='news'", (await contact(9)).id).run();
+  await release();
+  const prior = sent.length;
+  assert.equal(await tick(), 1);
+  assert.equal(sent.length, prior);
+  assert.match(await page(subscribed), /No longer eligible/);
+  console.log('Passed campaign CSV, segment, preview, scope, scheduling, cancellation, pacing, opt-out, A/B and attribution checks.');
+} finally {
+  globalThis.fetch = realFetch;
+  await platform.dispose();
+  await rm(temp, { recursive: true, force: true });
+}

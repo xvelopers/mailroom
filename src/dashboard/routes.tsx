@@ -49,7 +49,7 @@ import { DetailBlock, DetailJumpLink, DetailLayout, type DetailLayoutProps } fro
 import { SequenceFlow, type SequenceFlowProps } from './sequence-flow';
 import { ContactsTable, EnrollmentsTable, EventsTable, TopicsTable, type ContactRow, type EnrollmentRow } from './detail-tables';
 import { ContactActivity, ContactSidebar, contactPath, recipientLogs } from './contact-timeline';
-import { getContactTimeline, updateContactTopic } from '../services/contactTimeline';
+import { getContactTimeline, messageVisibility, updateContactTopic } from '../services/contactTimeline';
 import { Alert } from './ui/alert';
 import { Badge } from './ui/badge';
 import { Button, buttonVariants } from './ui/button';
@@ -85,6 +85,9 @@ import { changePush, pushPublicKey, type PushSession } from '../services/inboxPu
 import { addForward, listForwards, removeForward } from '../services/inboxForwarding';
 import { BrowserAlerts, ForwardingSettings } from './inbox-delivery';
 import { MailWorkspace, type MailData } from './mail-workspace';
+import { registerCampaigns } from './campaigns';
+import { registerPlatform } from './platform';
+import { authorizeTeam, type MemberRole } from '../services/access';
 import type { InboundMessage, InboxStatus } from '../env';
 
 /**
@@ -101,8 +104,10 @@ function takeOnce(c: Context, name: Once, path: string): string | undefined {
 }
 
 type DashboardProduct = Product & { sender_logo_url: string | null };
-type DashEnv = { Bindings: Env; Variables: { email: string; productId: string | null; sessionHash: string; pushSession: PushSession; pageProducts?: DashboardProduct[] } };
+type DashEnv = { Bindings: Env; Variables: { email: string; productId: string | null; role?: MemberRole; sessionHash: string; pushSession: PushSession; pageProducts?: DashboardProduct[] } };
 type C = Context<DashEnv>;
+export type { C, DashEnv };
+export { Page, DetailPage, productNav, requirePageProject, go, flash, str, form };
 export const dash = new Hono<DashEnv>();
 
 dash.use('*', async (c, next) => {
@@ -118,6 +123,11 @@ dash.use('*', async (c, next) => {
   c.set('sessionHash', session.sessionHash);
   c.set('pushSession', session.pushSession);
   c.header('Cache-Control', 'private, no-store');
+  if ('role' in session && session.role) {
+    c.set('role', session.role);
+    const denied = await authorizeTeam(c);
+    if (denied) return denied;
+  }
   if (session.productId && c.req.path !== '/cloudflare/callback') {
     const project = await getProductById(c.env, session.productId);
     if (!project) return c.text('Project not found', 404);
@@ -154,6 +164,8 @@ const str = (v: unknown) => (Array.isArray(v) ? String(v[0] ?? '') : v == null ?
 const flash = (c: C) => ({ ok: c.req.query('ok'), err: c.req.query('err') });
 
 const productNav = (workspace: Product, section: string) => ({ workspace, section });
+registerCampaigns(dash);
+registerPlatform(dash);
 
 async function listDashboardProducts(env: Env) {
   const { results } = await env.DB.prepare(
@@ -186,6 +198,7 @@ async function Page(c: C, title: string, nav: ReturnType<typeof productNav> | { 
     mail,
     shell: {
       email: c.get('email'),
+      role: c.get('role'),
       restricted: Boolean(c.get('productId')),
       section: nav?.section ?? 'overview',
       workspace,
@@ -383,7 +396,7 @@ const KeyTable = ({ keys }: { keys: Awaited<ReturnType<typeof listApiKeys>> }) =
         {keys.map((k) => (
           <TableRow key={k.id}>
             <TableCell>
-              <b>{k.name}</b>
+              <b>{k.name}</b> <Badge>{k.scope}</Badge>
               <div className="font-mono text-xs leading-relaxed text-muted-foreground">{k.prefix}…</div>
             </TableCell>
             <TableCell className="text-xs leading-relaxed text-muted-foreground">used {ago(k.last_used_at)}</TableCell>
@@ -632,17 +645,23 @@ dash.get('/p/:slug', async (c) => {
             <KeyTable keys={keys} />
             <form method="post" action={`/p/${p.slug}/keys`} className="flex flex-wrap items-center gap-2">
               <Input name="name" placeholder="Key name (e.g. production)" aria-label="Key name" className="min-w-32 flex-1" />
+              <NativeSelect name="scope" aria-label="Key permissions" defaultValue="test">
+                <option value="test">Test · no delivery</option>
+                <option value="read">Read only</option>
+                <option value="send">Send only</option>
+                <option value="full">Full project</option>
+              </NativeSelect>
               <Button type="submit" variant="outline">Create key</Button>
             </form>
             <details id="mcp" className="scroll-mt-20 space-y-3" open={!keys.length}>
               <summary className="cursor-pointer text-sm font-medium hover:underline">Connect a coding agent (MCP)</summary>
-              <p className="text-sm text-muted-foreground">Use a dedicated {p.name} project key. The agent can edit this project and trigger real emails.</p>
+              <p className="text-sm text-muted-foreground">Start with a dedicated test key for {p.name}. Send and full keys can trigger real emails. Full keys also allow project edits.</p>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium">Streamable HTTP</span>
                 <Button type="button" size="sm" variant="outline" data-copy="mcp-url">Copy URL</Button>
               </div>
               <pre id="mcp-url" className="whitespace-pre-wrap break-all">{base}/mcp</pre>
-              <p className="text-xs text-muted-foreground">Set the Authorization header to <code>Bearer &lt;project key&gt;</code>. Start with <code>get_status</code> to confirm the project.</p>
+              <p className="text-xs text-muted-foreground">Set the Authorization header to <code>Bearer &lt;project key&gt;</code>. Start with <code>verify_project</code> to confirm the project and key permissions.</p>
               <div className="text-xs leading-relaxed">
                 <b>Claude Code</b> (run in the app's repo with MAILROOM_API_KEY in your environment)
               </div>
@@ -656,7 +675,7 @@ dash.get('/p/:slug', async (c) => {
               <div className="text-xs leading-relaxed">
                 <b>Then tell the agent</b>
               </div>
-              <pre className="whitespace-pre-wrap break-all">Connect to Mailroom and run get_status. Confirm the project slug is {p.slug}. Review missing setup steps before changing anything.</pre>
+              <pre className="whitespace-pre-wrap break-all">Connect to Mailroom and run verify_project with product set to {p.slug}. Confirm the project and key permissions before changing anything.</pre>
               <div className="text-xs leading-relaxed text-muted-foreground">
                 Getting started (public): <a className={inlineLink} href={`${base}/llms.txt`}>{base}/llms.txt</a>
               </div>
@@ -1010,7 +1029,7 @@ dash.post('/p/:slug/setup-link', async (c) => {
 dash.post('/p/:slug/keys', async (c) => {
   const p = await requireProduct(c.env, c.req.param('slug'));
   const f = await form(c);
-  const k = await createApiKey(c.env, p.id, str(f.name) || 'API key');
+  const k = await createApiKey(c.env, p.id, str(f.name) || 'API key', (str(f.scope) || 'test') as import('../services/products').KeyScope);
   putOnce(c, 'mr_once_key', `/p/${p.slug}`, k.key);
   return c.redirect(projectPath(p.slug, 'settings'));
 });
@@ -1222,6 +1241,7 @@ dash.get('/p/:slug/templates/:key', async (c) => {
             <FieldLabel htmlFor="field-subject">Subject</FieldLabel>
             <Input id="field-subject" name="subject" defaultValue={current?.subject || ''} required />
           </Field>
+          <div data-email-builder />
           <Field>
             <FieldLabel htmlFor="field-html">HTML</FieldLabel>
             <Textarea id="field-html" name="html" rows={12} spellCheck={false} defaultValue={current?.html || ''} />
@@ -1356,13 +1376,16 @@ dash.post('/p/:slug/templates/:key/test', async (c) => {
 // Sequences
 // =====================================================================
 
+import { stepTree, type StepInput } from '../lib/automation';
+import { sequenceGoal } from '../services/sequences';
+
 dash.get('/p/:slug/sequences', async (c) => {
   const p = await requirePageProject(c, c.req.param('slug'));
   const rows = await listSequences(c.env, p.id);
   const events = await listEventTypes(c.env, p.id);
   return DetailPage(c, productNav(p, 'sequences'), {
     title: 'Sequences',
-    metadata: <><Badge>{rows.length} {rows.length === 1 ? 'sequence' : 'sequences'}</Badge><span>Choose which events start and stop a sequence, then set the delay between emails.</span></>,
+    metadata: <><Badge>{rows.length} {rows.length === 1 ? 'sequence' : 'sequences'}</Badge><span>Send emails, branch on customer data, and wait for events.</span></>,
     actions: <DetailJumpLink href="#new-sequence">New sequence</DetailJumpLink>,
     sidebarLabel: 'New sequence',
     sidebar: (
@@ -1406,6 +1429,7 @@ dash.get('/p/:slug/sequences', async (c) => {
                 <TableHead>Starts on</TableHead>
                 <TableHead>Emails</TableHead>
                 <TableHead>In progress</TableHead>
+                <TableHead>Goal</TableHead>
                 <TableHead>Status</TableHead>
               </TableRow>
             </TableHeader>
@@ -1424,6 +1448,7 @@ dash.get('/p/:slug/sequences', async (c) => {
                   </TableCell>
                   <TableCell data-label="Emails">{s.step_count}</TableCell>
                   <TableCell data-label="In progress">{s.active_count}</TableCell>
+                  <TableCell data-label="Goal" className="font-mono text-xs">{s.goal_event || '—'}</TableCell>
                   <TableCell data-label="Status">
                     <StatusPill status={s.status} />
                   </TableCell>
@@ -1453,7 +1478,12 @@ dash.post('/p/:slug/sequences', async (c) => {
 dash.get('/p/:slug/sequences/:key', async (c) => {
   const p = await requirePageProject(c, c.req.param('slug'));
   const s = await requireSequence(c.env, p.id, c.req.param('key'));
-  const [steps, templates, stats, events] = await Promise.all([listSteps(c.env, s.id), listTemplates(c.env, p.id), sequenceStats(c.env, s.id), listEventTypes(c.env, p.id)]);
+  const [steps, templates, stats, events, goal, decisions] = await Promise.all([
+    listSteps(c.env, s.id), listTemplates(c.env, p.id), sequenceStats(c.env, s.id), listEventTypes(c.env, p.id), sequenceGoal(c.env, s),
+    c.env.DB.prepare(`SELECT j.key id, j.value path, count(*) n FROM enrollments e, json_each(e.progress) j
+      WHERE e.sequence_id=? AND j.value IN ('then','else') GROUP BY j.key, j.value`)
+      .bind(s.id).all<{ id: string; path: string; n: number }>(),
+  ]);
   const perStep = new Map(
     (
       await c.env.DB.prepare(
@@ -1473,6 +1503,8 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
   const base = `/p/${p.slug}/sequences/${s.key}`;
   const flow: SequenceFlowProps = {
     action: base,
+    revision: s.updated_at,
+    events: events.map((e) => e.name),
     templatesUrl: projectPath(p.slug, 'templates'),
     trigger: s.trigger_event,
     exitEvents: parseJson<string[]>(s.exit_events, []),
@@ -1481,13 +1513,9 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
       name: template.name,
       variants: template.variant_list,
     })),
-    steps: steps.map((step) => ({
-      id: step.id,
-      delayMinutes: step.delay_minutes,
-      templateKey: step.template_key,
-      variantFrom: step.variant_from ?? '',
-      sent: perStep.get(step.id) ?? 0,
-    })),
+    steps: stepTree(steps),
+    sent: Object.fromEntries(perStep),
+    outcomes: Object.fromEntries(decisions.results.map(({ id, path, n }) => [id + '/' + path, n])),
   };
   return DetailPage(c, productNav(p, 'sequences'), {
     title: s.name,
@@ -1505,7 +1533,7 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
       <>
         <form method="post" action={`${base}/status`}>
           <input type="hidden" name="status" defaultValue={s.status === 'active' ? 'paused' : 'active'} />
-          <Button type="submit" variant="outline" size="sm" disabled={s.status === 'paused' && steps.length === 0}>{s.status === 'active' ? 'Pause' : 'Activate'}</Button>
+          <Button type="submit" variant="outline" size="sm" disabled={s.status === 'paused' && !steps.some((step) => step.template_key)}>{s.status === 'active' ? 'Pause' : 'Activate'}</Button>
         </form>
         <Button type="submit" size="sm" form="seq-form">Save sequence</Button>
       </>
@@ -1534,6 +1562,14 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
               <datalist id="sequence-events">{events.map((event) => <option key={event.name} value={event.name} />)}</datalist>
             </Field>
             <Field>
+              <FieldLabel htmlFor="sequence-goal">Conversion goal</FieldLabel>
+              <NativeSelect id="sequence-goal" form="seq-form" name="goal_event" defaultValue={s.goal_event ?? ''}>
+                <option value="">No goal</option>
+                {events.map((event) => <option key={event.name} value={event.name}>{event.name}</option>)}
+              </NativeSelect>
+              <span className="text-xs text-muted-foreground">Track one conversion per new enrollment within 30 days. Add the event to stop events to end the sequence too.</span>
+            </Field>
+            <Field>
               <FieldLabel htmlFor="sequence-entry">Runs</FieldLabel>
               <NativeSelect id="sequence-entry" form="seq-form" name="entry" defaultValue={s.entry}>
                 <option value="once">Once per user</option>
@@ -1557,6 +1593,12 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
             <div className="flex flex-wrap items-center gap-2 justify-between pt-1.5"><dt>Exited</dt><dd className="font-semibold tabular-nums">{stats.exited}</dd></div>
           </dl>
         </DetailBlock>
+        {goal && <DetailBlock title="Goal conversions" icon={Workflow}>
+          <p className="font-mono text-xs wrap-anywhere">{goal.event}</p>
+          <p className="text-2xl font-semibold tabular-nums">{goal.rate === null ? '—' : `${Number((goal.rate * 100).toFixed(1))}%`}</p>
+          <p className="text-sm">{goal.converted} of {goal.enrolled} enrollments reached this goal within {goal.window_days} days of entry.</p>
+          <p className="text-xs text-muted-foreground">Includes ongoing runs and conversions after the last email. Only runs that started with this goal count.</p>
+        </DetailBlock>}
       </>
     ),
     children: (
@@ -1581,6 +1623,13 @@ dash.post('/p/:slug/sequences/:key', async (c) => {
   const ids = arr(f.step_id), delays = arr(f.step_delay), tpls = arr(f.step_template), vfs = arr(f.step_variant_from);
   const after = str(f.after);
   return act(c, `/p/${p.slug}/sequences/${s.key}`, async () => {
+    if (f.revision && Number(str(f.revision)) !== s.updated_at) {
+      throw new HttpError(409, 'This sequence changed in another tab. Reload and review the current steps before saving.');
+    }
+    const steps = f.flow_steps === undefined
+      ? tpls.map((t, i) => ({ id: ids[i] || undefined, delay: delays[i] || '0', template: t, variant_from: vfs[i] || null }))
+      : parseJson<StepInput[] | null>(str(f.flow_steps), null);
+    if (!Array.isArray(steps)) throw new HttpError(400, 'Could not read the sequence steps. Reload and try again.');
     await upsertSequence(c.env, p, s.key, {
       name: str(f.name),
       trigger_event: str(f.trigger_event).trim(),
@@ -1588,7 +1637,8 @@ dash.post('/p/:slug/sequences/:key', async (c) => {
       entry: str(f.entry) === 'every_time' ? 'every_time' : 'once',
       allow_reenroll: after === 'reenroll',
       resume_completed: after === 'resume',
-      steps: tpls.map((t, i) => ({ id: ids[i] || undefined, delay: delays[i] || '0', template: t, variant_from: vfs[i] || null })),
+      goal_event: f.goal_event === undefined ? undefined : str(f.goal_event) || null,
+      steps,
     });
   });
 });
@@ -1730,7 +1780,7 @@ dash.get('/p/:slug/contacts', async (c) => {
   return DetailPage(c, productNav(p, 'contacts'), {
     title: 'Contacts',
     metadata: <><Badge>{total} {total === 1 ? 'contact' : 'contacts'}</Badge><span>Mailroom adds contacts from events and email sends.</span></>,
-    actions: <DetailJumpLink href="#search-contacts">Search contacts</DetailJumpLink>,
+    actions: <><a href={projectPath(p.slug, 'segments') + '#csv'} className={buttonVariants({ variant: 'outline', size: 'sm' })}>Import / export</a><DetailJumpLink href="#search-contacts">Search contacts</DetailJumpLink></>,
     sidebarLabel: 'Filter contacts',
     sidebar: (
       <DetailBlock title="Search contacts" id="search-contacts" icon={Search}>
@@ -1757,7 +1807,8 @@ dash.get('/p/:slug/contacts', async (c) => {
 
 dash.get('/p/:slug/contacts/:id', async (c) => {
   const p = await requirePageProject(c, c.req.param('slug'));
-  const timeline = await getContactTimeline(c.env, p.id, c.req.param('id'), 'dashboard');
+  const role = c.get('role');
+  const timeline = await getContactTimeline(c.env, p.id, c.req.param('id'), role ? 'member' : 'dashboard');
   const { contact } = timeline;
   return DetailPage(c, productNav(p, 'contacts'), {
     title: contact.email,
@@ -1765,8 +1816,8 @@ dash.get('/p/:slug/contacts/:id', async (c) => {
     jump: <DetailJumpLink href="#preferences">Preferences</DetailJumpLink>,
     actions: <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href={recipientLogs(p.slug, contact.email)}>Email logs</a>,
     sidebarLabel: 'Contact details and preferences',
-    sidebar: <ContactSidebar slug={p.slug} timeline={timeline} />,
-    children: <ContactActivity slug={p.slug} timeline={timeline} kind={c.req.query('kind')} />,
+    sidebar: <ContactSidebar slug={p.slug} timeline={timeline} role={role} />,
+    children: <ContactActivity slug={p.slug} timeline={timeline} role={role} kind={c.req.query('kind')} />,
   });
 });
 
@@ -1786,12 +1837,13 @@ dash.get('/p/:slug/messages', async (c) => {
   const p = await requirePageProject(c, c.req.param('slug'));
   const to = (c.req.query('to') || '').trim().toLowerCase();
   const status = c.req.query('status') || '';
-  let sql = `SELECT m.*, c.id AS recipient_id, i.id AS inbound_id FROM messages m
+  const visibility = messageVisibility(c.get('role') ? 'member' : 'dashboard');
+  let sql = `SELECT m.id, m.created_at, m.to_email, m.stream, m.template_key, m.locale, m.variant, m.status,
+    c.id AS recipient_id, ${visibility.fields} FROM messages m
     LEFT JOIN contacts c ON c.product_id = m.product_id AND c.id = COALESCE(m.contact_id,
       (SELECT id FROM contacts WHERE product_id = m.product_id AND email = m.to_email))
-    LEFT JOIN inbox_replies r ON r.message_id = m.id
-    LEFT JOIN inbound_messages i ON i.id = r.inbound_id AND i.product_id = m.product_id
-    WHERE m.product_id = ?`;
+    ${visibility.joins}
+    WHERE m.product_id = ? ${visibility.filter}`;
   const args: unknown[] = [p.id];
   if (to) (sql += ' AND m.to_email = ?'), args.push(to);
   if (status) (sql += ' AND m.status = ?'), args.push(status);
@@ -1866,8 +1918,27 @@ dash.get('/p/:slug/messages', async (c) => {
 // Inbox: mail received at the project's own domain
 // =====================================================================
 
+import { canManageProject, projectMembers } from '../services/access';
+import { messageFolder, PAGE_SIZE, type InboxMessage, type Folder } from '../services/inbox';
+import { composeToken, discardDraft, getDraft, sentMessage, submitCompose, UPLOAD_LIMIT, type Draft } from '../services/inboxCompose';
+import { inboxTeam, indexOlder, snippets, suggestReply, triage, updateSnippet } from '../services/inboxTools';
+import { folders } from './inbox-views';
+import { Compose, SavedText, SentReader } from './inbox-editor';
+import { TeamTools } from './inbox-team';
+
 const INBOX_STATUSES: InboxStatus[] = ['inbox', 'archived', 'spam'];
-const inboxStatus = (v: string | undefined): InboxStatus => (INBOX_STATUSES.includes(v as InboxStatus) ? (v as InboxStatus) : 'inbox');
+const inboxStatus = (v: string | undefined): Folder => (v && Object.hasOwn(folders, v) ? (v as Folder) : 'inbox');
+// Setup links have no named user. Scope their drafts and snippets to the individual session.
+const inboxActor = (c: C) => c.get('email') === 'signed in by link'
+  ? 'guest-' + c.get('sessionHash').slice(0, 20) : c.get('email').trim().toLowerCase();
+const mailPostLimit = bodyLimit({ maxSize: UPLOAD_LIMIT + 256 * 1024 });
+
+function editorResult(c: C, back: string, notice: { ok?: string; err?: string }) {
+  if (c.req.header('Accept') === 'application/json') {
+    return notice.err ? c.json({ error: notice.err }, 400) : c.json({ href: withNotice(back, notice) });
+  }
+  return go(c, back, notice);
+}
 
 function InboxSetup({ p, domain, connected, review, local }: {
   p: Product;
@@ -1982,35 +2053,50 @@ function MailboxesBlock({ p, mailboxes, counts }: {
 }
 
 function mailFilters(c: C) {
+  const page = Number(c.req.query('page'));
   return {
-    mailbox: c.req.query('mailbox')?.trim().toLowerCase() || undefined,
-    q: c.req.query('q')?.trim() || undefined,
+    mailbox: c.req.query('mailbox')?.trim().toLowerCase().slice(0, 64) || undefined,
+    q: c.req.query('q')?.trim().slice(0, 200) || undefined,
     unread: c.req.query('unread') === '1' ? '1' : undefined,
+    page: Number.isInteger(page) && page > 1 && page <= 1_000_000 ? String(page) : undefined,
+    label: c.req.query('label')?.trim().slice(0, 40) || undefined,
   };
 }
 
-async function mailboxView(c: C, p: Product, selected?: InboundMessage): Promise<MailData> {
-  const status = selected?.status ?? inboxStatus(c.req.query('status'));
-  const { mailbox, q, unread } = mailFilters(c);
+function readerFolder(c: C, m: InboxMessage): Folder {
+  const wanted = inboxStatus(c.req.query('status'));
+  if (!m.trashed_at && (wanted === 'starred' && m.starred_at || wanted === 'assigned' && m.assignee === inboxActor(c))) return wanted;
+  return messageFolder(m);
+}
+
+async function mailboxView(c: C, p: Product, selected?: InboxMessage, outgoing?: { status: 'drafts' | 'sent'; id: string }): Promise<MailData> {
+  const status = outgoing?.status ?? (selected ? readerFolder(c, selected) : inboxStatus(c.req.query('status')));
+  const filters = mailFilters(c);
+  const { mailbox, q, page } = filters;
+  const incoming = status !== 'sent' && status !== 'drafts';
+  const unread = incoming ? filters.unread : undefined;
+  const label = incoming ? filters.label : undefined;
+  const actor = inboxActor(c);
   const [domain, mailboxes, counts, rows] = await Promise.all([
     getInboxDomain(c.env, p.id),
     listMailboxes(c.env, p.id),
-    inboxCounts(c.env, p.id),
-    listInbox(c.env, p.id, { status, mailbox, q, unread: !!unread, selected: selected?.id }),
+    inboxCounts(c.env, p.id, actor),
+    listInbox(c.env, p.id, { status, mailbox, q, label, page, actor, unread: !!unread, selected: selected?.id }),
   ]);
   const addresses = [...new Set([...mailboxes.map(m => m.local_part), ...counts.mailboxes.map(m => m.mailbox)])];
-  const empty = q || mailbox ? 'No messages match these filters.' : unread ? 'You’re all caught up.'
-    : status !== 'inbox' ? 'This folder is empty.' : !domain ? 'Open Inbox settings to start receiving mail.'
+  const empty = q || mailbox || label ? 'No messages match these filters.' : unread ? 'You’re all caught up.'
+    : status !== 'inbox' ? 'This folder is empty.' : !domain ? 'Ask an administrator to enable receiving.'
     : mailboxes.length ? `Send a test email to ${mailboxes[0].local_part}@${p.domain}.` : 'Add an address in Inbox settings to receive mail.';
   const view: MailView = {
-    slug: p.slug, domain: p.domain, status, mailbox, q, unread, addresses, selected: selected?.id, empty, now: Date.now(),
-    counts: { inbox: counts.inbox, archived: counts.archived, spam: counts.spam },
-    rows: rows.map(m => ({
+    slug: p.slug, domain: p.domain, status, mailbox, q, unread, page, label, labels: counts.labels, addresses,
+    selected: selected?.id ?? outgoing?.id, empty, now: Date.now(), counts: counts.counts, hasMore: rows.length > PAGE_SIZE,
+    rows: rows.slice(0, PAGE_SIZE).map(m => ({
       id: m.id, from_email: m.from_email, from_name: m.from_name, subject: m.subject, snippet: m.snippet,
       read_at: m.read_at, received_at: m.received_at, attachmentCount: attachmentsOf(m).length,
+      ...(m.starred_at && { starred: true }), ...(m.assignee && { assignee: m.assignee }), ...(m.labels && { labels: m.labels }),
     })),
   };
-  return { view, enabled: !!domain, restricted: !!c.get('productId'), stamp: counts.stamp, notice: flash(c) };
+  return { view, enabled: !!domain, support: c.get('role') === 'support', restricted: !!c.get('productId'), stamp: counts.stamp, notice: flash(c) };
 }
 
 async function inboxSettings(c: C, p: Product) {
@@ -2035,7 +2121,15 @@ async function inboxSettings(c: C, p: Product) {
         <SlidersHorizontal /> {c.get('productId') ? 'Notifications' : 'Notifications & forwarding'}
       </a>
     ),
-    children: <InboxSetup p={p} domain={domain} connected={connection?.status === 'connected'} review={review} local={local} />,
+    children: <>
+      <InboxSetup p={p} domain={domain} connected={connection?.status === 'connected'} review={review} local={local} />
+      {domain && canManageProject(c) && <DetailBlock title="Search older messages">
+        <form action={inboxPath(p.slug) + '/reindex'} method="post" className="space-y-3">
+          <p className="text-sm text-muted-foreground">New mail is searchable by body. Add older messages from private storage in batches of ten. Search covers the first 64,000 characters of text.</p>
+          <Button type="submit" variant="outline" size="sm">Index next batch</Button>
+        </form>
+      </DetailBlock>}
+    </>,
     sidebar: domain && <MailboxesBlock p={p} mailboxes={mailboxes} counts={counts.mailboxes} />,
     sidebarLabel: 'Receiving addresses',
   });
@@ -2044,7 +2138,7 @@ async function inboxSettings(c: C, p: Product) {
 dash.get('/p/:slug/inbox', async (c) => {
   if (c.req.query('stamp') === '1') {
     const product = await requireProduct(c.env, c.req.param('slug'));
-    return c.json({ stamp: (await inboxSummary(c.env, product.id)).stamp });
+    return c.json({ stamp: (await inboxSummary(c.env, product.id, undefined, inboxActor(c))).stamp });
   }
   const p = await requirePageProject(c, c.req.param('slug'));
   if (c.req.query('view') === 'setup' || c.req.query('review_mx') === '1') return inboxSettings(c, p);
@@ -2156,27 +2250,128 @@ dash.post('/p/:slug/inbox/refresh', async (c) => {
   }
 });
 
+dash.post('/p/:slug/inbox/reindex', async (c) => {
+  if (!canManageProject(c)) return c.text('Project manager access required', 403);
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  return act(c, inboxPath(p.slug, { view: 'setup' }), async () => {
+    const count = await indexOlder(c.env, p);
+    return count ? `Indexed ${count} messages.${count === 10 ? ' Run again to check for more.' : ''}` : 'All messages are indexed.';
+  });
+});
+
+dash.get('/p/:slug/inbox/snippets', async (c) => {
+  const p = await requirePageProject(c, c.req.param('slug'));
+  return DetailPage(c, productNav(p, 'inbox'), {
+    title: 'Saved replies & signatures', back: { href: inboxPath(p.slug), label: 'Inbox' },
+    children: <SavedText slug={p.slug} items={await snippets(c.env, p.id, inboxActor(c))} />,
+  });
+});
+
+dash.post('/p/:slug/inbox/snippets', bodyLimit({ maxSize: 64 * 1024 }), async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  return act(c, inboxPath(p.slug) + '/snippets', async () => {
+    await updateSnippet(c.env, p.id, inboxActor(c), await c.req.formData());
+    return 'Saved text updated.';
+  });
+});
+
+async function composePage(c: C, p: Product, draft: Draft | null) {
+  const [boxes, token, items, mail] = await Promise.all([
+    listMailboxes(c.env, p.id), composeToken(c.env, p, c.get('sessionHash'), draft),
+    snippets(c.env, p.id, inboxActor(c)), mailboxView(c, p, undefined, { status: 'drafts', id: draft?.id ?? 'compose' }),
+  ]);
+  return Page(c, 'Compose · ' + p.name, productNav(p, 'inbox'), (
+    <Compose editor={{ slug: p.slug, draft, snippets: items }} token={token} support={!!mail.support}
+      addresses={boxes.map(box => box.local_part + '@' + p.domain)} region={c.env.AWS_REGION}
+      ready={!!(c.env.AWS_ACCESS_KEY_ID && c.env.AWS_SECRET_ACCESS_KEY)} />
+  ), { detail: true, mail });
+}
+
+dash.get('/p/:slug/inbox/compose', async (c) => composePage(c, await requirePageProject(c, c.req.param('slug')), null));
+
+dash.post('/p/:slug/inbox/compose', mailPostLimit, async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const fields = await c.req.formData();
+  const back = messagePath(p.slug, String(fields.get('draft') || 'compose'));
+  try {
+    const result = await submitCompose(c.env, p, inboxActor(c), c.get('sessionHash'), fields);
+    if (result.draft) return editorResult(c, messagePath(p.slug, result.draft), { ok: 'Draft saved without attachments.' });
+    return editorResult(c, messagePath(p.slug, result.sent!), { ok: 'Message accepted by Amazon SES.' });
+  } catch (error) {
+    return editorResult(c, back, { err: error instanceof HttpError ? error.message : 'Could not confirm the send. Check delivery before retrying.' });
+  }
+});
+
+dash.post('/p/:slug/inbox/drafts/:id/delete', bodyLimit({ maxSize: 8192 }), async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  await discardDraft(c.env, p.id, inboxActor(c), c.req.param('id'), Number((await form(c)).revision));
+  return c.redirect(inboxPath(p.slug, { status: 'drafts' }));
+});
+
+dash.post('/p/:slug/inbox/:id/triage', bodyLimit({ maxSize: 64 * 1024 }), async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const m = await requireInboundMessage(c.env, p.id, c.req.param('id'));
+  const fields = await c.req.formData();
+  const view = { slug: p.slug, status: readerFolder(c, m), ...mailFilters(c) };
+  try {
+    const members = fields.get('action') === 'assign' ? await projectMembers(c.env, p.id) : [];
+    await triage(c.env, m, c.get('email'), members, fields);
+    const close = fields.get('action') === 'unread' || fields.get('action') === 'snooze';
+    return c.redirect(mailLink(view, close ? undefined : m.id));
+  } catch (error) {
+    return go(c, mailLink(view, m.id), { err: error instanceof HttpError ? error.message : 'Could not update this message.' });
+  }
+});
+
+dash.post('/p/:slug/inbox/:id/suggest', bodyLimit({ maxSize: 8192 }), async (c) => {
+  if (c.req.header('origin') !== new URL(c.req.url).origin) return c.json({ error: 'Bad origin' }, 403);
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const m = await requireInboundMessage(c.env, p.id, c.req.param('id'));
+  try {
+    return c.json({ suggestion: await suggestReply(c.env, m, await parseStored(c.env, m)) });
+  } catch (error) {
+    return c.json({ error: error instanceof HttpError ? error.message : 'Could not generate a suggestion.' }, 503);
+  }
+});
+
 dash.get('/p/:slug/inbox/:id', async (c) => {
   const p = await requirePageProject(c, c.req.param('slug'));
-  const m = await requireInboundMessage(c.env, p.id, c.req.param('id'));
+  let id = c.req.param('id');
+  let replyDraft: string | undefined;
+  const actor = inboxActor(c);
+  if (id.startsWith('draft_')) {
+    const draft = await getDraft(c.env, p.id, actor, id);
+    if (!draft) return c.text('Draft not found', 404);
+    if (!draft.inbound_id) return composePage(c, p, draft);
+    replyDraft = id;
+    id = draft.inbound_id;
+  }
+  if (/^(out|reply|fwd)_/.test(id)) {
+    const sent = await sentMessage(c.env, p.id, id);
+    if (!sent) return c.text('Message not found', 404);
+    return Page(c, sent.subject + ' · ' + p.name, productNav(p, 'inbox'), <SentReader sent={sent} slug={p.slug} />,
+      { detail: true, mail: await mailboxView(c, p, undefined, { status: 'sent', id }) });
+  }
+  const m = await requireInboundMessage(c.env, p.id, id);
   const images = c.req.query('images') === '1';
-  const [email, thread, contact, replies] = await Promise.all([
+  const [email, thread, contact, replies, team, members, items, draft] = await Promise.all([
     parseStored(c.env, m),
     threadOf(c.env, m),
-    m.contact_id ? c.env.DB.prepare('SELECT * FROM contacts WHERE id = ? AND product_id = ?').bind(m.contact_id, p.id).first<ContactRow>() : null,
+    m.contact_id && !c.get('role') ? c.env.DB.prepare('SELECT * FROM contacts WHERE id = ? AND product_id = ?').bind(m.contact_id, p.id).first<ContactRow>() : null,
     threadReplies(c.env, m),
+    inboxTeam(c.env, m), projectMembers(c.env, p.id), snippets(c.env, p.id, actor), getDraft(c.env, p.id, actor, m.id, true),
     markRead(c.env, m),
   ]);
   const filters = mailFilters(c);
-  const view = { slug: p.slug, status: m.status, ...filters };
+  const view = { slug: p.slug, status: readerFolder(c, m), ...filters };
   const listVersion = c.req.header(MAIL_LIST_HEADER);
   // Never reuse a list across folders, or where Unread may need to fill a vacated row.
-  const reuseList = c.req.header('Accept') === DASHBOARD_PAGE_TYPE && !filters.unread
-    && listVersion?.startsWith(m.status + ':');
+  const reuseList = c.req.header('Accept') === DASHBOARD_PAGE_TYPE && !filters.unread && !replyDraft
+    && listVersion?.startsWith(view.status + ':');
   const [target, forward, summary] = await Promise.all([
-    prepareReply(c.env, p, m, email, c.get('sessionHash')),
-    prepareForward(c.env, p, m, email, c.get('sessionHash')),
-    reuseList ? inboxSummary(c.env, p.id, m) : undefined,
+    prepareReply(c.env, p, m, email, c.get('sessionHash'), thread.length + replies.filter(reply => reply.inbound_id).length),
+    m.trashed_at ? null : prepareForward(c.env, p, m, email, c.get('sessionHash')),
+    reuseList ? inboxSummary(c.env, p.id, m, actor) : undefined,
   ]);
   const conversation = [
     ...thread.map((incoming) => ({ time: incoming.received_at, incoming })),
@@ -2184,13 +2379,14 @@ dash.get('/p/:slug/inbox/:id', async (c) => {
   ].sort((a, b) => a.time - b.time);
   const attachments = listedAttachments(email);
   const self = messagePath(p.slug, m.id);
-  const suffix = mailQuery(filters);
+  const suffix = mailLink(view, m.id).slice(self.length);
   const cc = (email.cc ?? []).flatMap((a) => ('address' in a && a.address ? [a.address] : []));
   const subject = m.subject || '(no subject)';
   const title = `${subject} · ${p.name}`;
   const tools = { canReply: 'token' in target, canForward: !!forward };
   const body = (
     <>
+      <TeamTools m={m} action={self + '/triage' + suffix} members={members} {...team} />
       <article className="mail-message" aria-labelledby="message-subject">
         <header className="space-y-4">
           <h1 id="message-subject" className="page-heading wrap-anywhere" dir="auto">{subject}</h1>
@@ -2213,7 +2409,7 @@ dash.get('/p/:slug/inbox/:id', async (c) => {
                       <a className={inlineLink} href={`${projectPath(p.slug, 'messages')}?to=${encodeURIComponent(m.from_email)}`}>Emails sent to them</a>
                       {contact.external_id && <code>{contact.external_id}</code>}
                     </div>
-                  ) : <p className="text-muted-foreground">Not a {p.name} contact.</p>}
+                  ) : !c.get('role') && <p className="text-muted-foreground">Not a {p.name} contact.</p>}
                   <AuthChecks m={m} />
                 </div>
               </details>
@@ -2277,12 +2473,13 @@ dash.get('/p/:slug/inbox/:id', async (c) => {
         )}
       </div>
       <div className="flex flex-wrap gap-2 px-(--page-gutter) py-4">
-        <ReplyComposer action={`${self}/reply${suffix}`} target={target} region={c.env.AWS_REGION} sender={m.from_email} />
+        <ReplyComposer action={`${self}/reply${suffix}`} target={target} region={c.env.AWS_REGION} sender={m.from_email}
+          editor={{ slug: p.slug, draft, snippets: items, suggest: c.env.AI ? self + '/suggest' : undefined }} />
         {forward && <ForwardComposer action={`${self}/forward${suffix}`} target={forward} />}
       </div>
     </>
   );
-  if (summary && listVersion === m.status + ':' + summary.beforeOpen) {
+  if (summary && listVersion === view.status + ':' + summary.beforeOpen) {
     const update: ReaderUpdate = {
       title, html: renderToString(body),
       reader: { ...tools, selected: m.id, now: Date.now(), counts: summary.counts, stamp: summary.stamp, notice: flash(c) },
@@ -2290,7 +2487,7 @@ dash.get('/p/:slug/inbox/:id', async (c) => {
     c.header('Vary', 'Accept, ' + MAIL_LIST_HEADER, { append: true });
     return c.body(JSON.stringify(update), 200, { 'Content-Type': `${DASHBOARD_PAGE_TYPE}; charset=utf-8` });
   }
-  const mail = { ...await mailboxView(c, p, m), ...tools };
+  const mail = { ...await (replyDraft ? mailboxView(c, p, undefined, { status: 'drafts', id: replyDraft }) : mailboxView(c, p, m)), ...tools };
   return Page(c, title, productNav(p, 'inbox'), body, { detail: true, mail });
 });
 
@@ -2306,28 +2503,31 @@ dash.post('/p/:slug/inbox/:id/forward', bodyLimit({ maxSize: 64 * 1024 }), async
   }
 });
 
-dash.post('/p/:slug/inbox/:id/reply', bodyLimit({ maxSize: 256 * 1024 }), async (c) => {
+dash.post('/p/:slug/inbox/:id/reply', mailPostLimit, async (c) => {
   const p = await requireProduct(c.env, c.req.param('slug'));
   const m = await requireInboundMessage(c.env, p.id, c.req.param('id'));
-  const fields = await form(c);
-  const back = messagePath(p.slug, m.id) + mailQuery(mailFilters(c));
+  const fields = await c.req.formData();
+  const back = mailLink({ slug: p.slug, status: readerFolder(c, m), ...mailFilters(c) }, m.id);
   try {
-    await sendInboxReply(c.env, p, m, c.get('sessionHash'), str(fields.reply_token), str(fields.body));
-    return go(c, back, { ok: 'Reply accepted by Amazon SES.' });
+    const result = await sendInboxReply(c.env, p, m, c.get('sessionHash'), inboxActor(c), fields);
+    return editorResult(c, back, { ok: result === 'draft' ? 'Draft saved without attachments.' : 'Reply accepted by Amazon SES.' });
   } catch (error) {
-    return go(c, back, { err: error instanceof HttpError ? error.message : 'Could not confirm the reply. Check the conversation before retrying.' });
+    return editorResult(c, back, { err: error instanceof HttpError ? error.message : 'Could not confirm the reply. Check the conversation before retrying.' });
   }
 });
 
 dash.post('/p/:slug/inbox/:id/status', async (c) => {
   const p = await requireProduct(c.env, c.req.param('slug'));
   const m = await requireInboundMessage(c.env, p.id, c.req.param('id'));
-  const status = inboxStatus(str((await form(c)).status));
+  const status = str((await form(c)).status) as InboxStatus | 'trash' | 'restore';
+  if (status !== 'trash' && status !== 'restore' && !INBOX_STATUSES.includes(status)) return c.text('Unknown folder', 400);
+  if (m.trashed_at && status !== 'restore') return c.text('Restore this message first', 409);
   await setInboxStatus(c.env, m, status);
   // Archiving or flagging spam is done with the message: go back to where it was.
-  const href = status === 'inbox'
-    ? withNotice(messagePath(p.slug, m.id) + mailQuery(mailFilters(c)), { ok: 'Moved to inbox' })
-    : withNotice(mailLink({ slug: p.slug, status: m.status, ...mailFilters(c) }), { ok: status === 'spam' ? 'Marked as spam' : 'Archived' });
+  const href = status === 'inbox' || status === 'restore'
+    ? withNotice(messagePath(p.slug, m.id) + mailQuery(mailFilters(c)), { ok: status === 'restore' ? 'Message restored' : 'Moved to inbox' })
+    : withNotice(mailLink({ slug: p.slug, status: readerFolder(c, m), ...mailFilters(c) }),
+      { ok: status === 'spam' ? 'Marked as spam' : status === 'trash' ? 'Moved to Trash' : 'Archived' });
   return c.req.header('Accept') === 'application/json' ? c.json({ href }) : c.redirect(href);
 });
 

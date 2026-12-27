@@ -6,7 +6,8 @@ Every Mailroom Worker includes a stateless Streamable HTTP server at `/mcp`. Eac
 
 1. In **Project settings**, create a dedicated project API key. Store it in the client's private environment as `MAILROOM_API_KEY`.
 2. Under **Connect a coding agent**, copy the MCP URL. Use that URL in the client with an `Authorization` header containing `Bearer ` followed by the key.
-3. Call `get_status` and verify the returned `product.slug`. Read `get_instructions` for integration examples. A project key can edit templates and trigger real mail. Use `preview_template` to check a template without sending it.
+3. Call `verify_project` with `{"product":"your-project-slug"}` and check both `product.slug` and `scope`. A mismatched slug fails. Set `X-Mailroom-Product` on your client or pass the expected `product` with each project tool call.
+4. Read `get_instructions` for integration examples. Available tools follow the [key scope](api.md#authentication). Test keys simulate events and email. Read keys allow previews. Send and full keys can trigger real delivery. Use full access only for project changes.
 
 For Codex, substitute your origin in `~/.codex/config.toml`.
 
@@ -16,12 +17,13 @@ url = "https://mailroom.example.com/mcp"
 bearer_token_env_var = "MAILROOM_API_KEY"
 ```
 
-In a checkout, set `MAILROOM_URL` to the origin and run `npm run mcp:check`. The command verifies public metadata and the authentication challenge. When a project key is present it also initializes the server and checks its tools without sending messages.
+In a checkout, set `MAILROOM_URL` to the origin, `MAILROOM_PRODUCT` to the expected project slug and run `npm run mcp:check`. The command verifies public metadata and the authentication challenge. When a project key is present it also verifies the project and reports the scope without sending messages.
 
 ## Common tasks
 
 | Goal | Tools |
 | --- | --- |
+| Verify project and key permissions | `verify_project` |
 | Check sending domains and integration requirements | `get_status`, `get_instructions` |
 | Create and preview localized emails | `put_template`, `preview_template` |
 | Configure automation | `declare_event`, `put_sequence`, `put_topic` |

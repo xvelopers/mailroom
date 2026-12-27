@@ -10,6 +10,9 @@ import { mcp } from './routes/mcp';
 import { publicIntro } from './guide';
 import { refreshPendingIdentities, retryProjectCleanup } from './services/products';
 import { processDue } from './services/sequences';
+import { processCampaigns } from './services/campaigns';
+import { processWebhooks } from './services/integrations';
+import { extensions } from './routes/extensions';
 import { receiveEmail } from './services/inbox';
 import { forwardStored } from './services/inboxForwarding';
 import { notifyInbox } from './services/inboxPush';
@@ -48,6 +51,7 @@ app.on(['GET', 'HEAD'], '/assets/*', (c) => c.env.ASSETS.fetch(c.req.raw));
 app.on(['GET', 'HEAD'], '/sender-logos/:slug/:file', (c) =>
   serveSenderLogo(c.env, c.req.param('slug'), c.req.param('file'), c.req.method === 'HEAD'));
 app.route('/v1', api);
+app.route('/', extensions);
 app.get('/.well-known/mcp-registry-auth', (c) => {
   const key = c.env.MCP_REGISTRY_PUBLIC_KEY;
   if (!key || !/^[A-Za-z0-9+/]{43}=$/.test(key) || new URL(c.req.url).origin !== new URL(c.env.APP_URL).origin) return c.notFound();
@@ -87,6 +91,8 @@ export default {
     if (!hasAppSecret(env)) throw new Error('Configure APP_SECRET before running scheduled jobs.');
     ctx.waitUntil(retryProjectCleanup(env));
     ctx.waitUntil(cleanupIdempotency(env));
+    ctx.waitUntil(processCampaigns(env));
+    ctx.waitUntil(processWebhooks(env));
     ctx.waitUntil(
       (async () => {
         // Keep draining while there's a backlog, within one tick.

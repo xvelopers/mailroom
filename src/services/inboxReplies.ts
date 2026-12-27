@@ -1,17 +1,17 @@
 import type { Email } from 'postal-mime';
 import type { Env, InboundMessage, Product } from '../env';
-import { AwsError, sesSend } from '../lib/aws';
+import { deliverMail, discardDraft, getDraft, mailContent, saveDraft, sentCopy, validAddress } from './inboxCompose';
 import { HttpError, hmac, newId, normalizeEmail, now, timingSafeEqual } from '../lib/util';
-import { parseStored } from './inbox';
-
-export const MAX_REPLY_LENGTH = 20_000;
+import { parseStored, type InboxMessage } from './inbox';
 
 export interface InboxReply {
   id: string;
-  inbound_id: string;
+  inbound_id: string | null;
   from_email: string;
   to_email: string;
   body: string;
+  rich: number | null;
+  files: string | null;
   status: string;
   error: string | null;
   created_at: number;
@@ -19,23 +19,19 @@ export interface InboxReply {
 
 export async function threadReplies(env: Env, message: InboundMessage) {
   return (await env.DB.prepare(
-    `SELECT m.id, r.inbound_id, m.from_email, m.to_email, r.body, m.status, m.error, m.created_at
+    `SELECT m.id, r.inbound_id, m.from_email, m.to_email, r.body, m.status, m.error, m.created_at, s.rich, s.files
      FROM inbound_messages i JOIN inbox_replies r ON r.inbound_id = i.id
      JOIN messages m ON m.id = r.message_id AND m.product_id = i.product_id
-     WHERE i.product_id = ? AND i.thread_id = ? ORDER BY m.created_at`,
-  ).bind(message.product_id, message.thread_id).all<InboxReply>()).results;
+     LEFT JOIN inbox_sent s ON s.message_id=m.id
+     WHERE i.product_id = ? AND i.thread_id = ?
+     UNION ALL SELECT m.id, NULL, m.from_email, m.to_email, s.body, m.status, m.error, m.created_at, s.rich, s.files
+     FROM messages m JOIN inbox_sent s ON s.message_id=m.id WHERE m.product_id=? AND m.id=? AND m.template_key='inbox-compose'
+     ORDER BY created_at`,
+  ).bind(message.product_id, message.thread_id, message.product_id, message.thread_id).all<InboxReply>()).results;
 }
 
-// Only send to one unambiguous ASCII mailbox. Never pass a display name or an
-// address list from an incoming header to SES.
-function validAddress(address: string) {
-  const [local, domain, ...extra] = address.split('@');
-  return address.length <= 254 && !extra.length && !!domain && local.length <= 64
-    && /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+$/i.test(local) && !/^\.|\.\.|\.$/.test(local)
-    && domain.includes('.') && domain.split('.').every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part));
-}
-
-function envelope(product: Product, message: InboundMessage, email: Email) {
+function envelope(product: Product, message: InboxMessage, email: Email) {
+  if (message.trashed_at) throw new HttpError(409, 'Restore this message before replying.');
   if (message.status === 'spam') throw new HttpError(409, 'Move this message out of spam before replying.');
   const from = `${message.mailbox}@${product.domain}`;
   const [mailbox, domain] = message.to_address.split('@');
@@ -72,12 +68,12 @@ function replyHeaders(email: Email) {
   return { 'In-Reply-To': parent, References: ids.join(' ') };
 }
 
-// Tie each form to the session, source message and exact addresses the user saw.
-function signature(env: Env, session: string, message: InboundMessage, target: ReturnType<typeof envelope>, id: string) {
-  return hmac(env.APP_SECRET, JSON.stringify(['inbox-reply', session, message.product_id, message.id, target.from, target.to, target.subject, id]));
+// A newer incoming message or reply invalidates the displayed conversation, even in a second tab.
+function signature(env: Env, session: string, message: InboundMessage, target: ReturnType<typeof envelope>, id: string, revision: number) {
+  return hmac(env.APP_SECRET, JSON.stringify(['inbox-reply', session, message.product_id, message.id, target.from, target.to, target.subject, id, revision]));
 }
 
-export async function prepareReply(env: Env, product: Product, message: InboundMessage, email: Email, session: string) {
+export async function prepareReply(env: Env, product: Product, message: InboxMessage, email: Email, session: string, revision: number) {
   try {
     const target = envelope(product, message, email);
     const active = await env.DB.prepare('SELECT 1 FROM mailboxes WHERE product_id = ? AND local_part = ?')
@@ -85,24 +81,30 @@ export async function prepareReply(env: Env, product: Product, message: InboundM
     if (!active) return { error: 'The receiving mailbox has been removed. Restore the address to reply.' };
     if (!env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) return { ...target, token: null };
     const id = newId('reply');
-    return { ...target, token: id + '.' + await signature(env, session, message, target, id) };
+    return { ...target, token: id + '.' + revision + '.' + await signature(env, session, message, target, id, revision) };
   } catch (e) {
     if (e instanceof HttpError) return { error: e.message };
     throw e;
   }
 }
 
-export async function sendInboxReply(env: Env, product: Product, message: InboundMessage, session: string, token: string, text: string) {
-  const body = text.trim();
-  if (!body || text.length > MAX_REPLY_LENGTH || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)) {
-    throw new HttpError(400, 'Enter a plain-text reply of up to 20,000 characters.');
-  }
-  const match = /^(reply_[a-z0-9]{20})\.([\w-]{43})$/.exec(token);
-  if (!match) throw new HttpError(400, 'Reload this message before replying.');
-  const [, id, mac] = match;
+export async function sendInboxReply(env: Env, product: Product, message: InboxMessage, session: string, author: string, fields: FormData) {
+  const save = fields.get('intent') === 'draft';
+  const content = await mailContent(fields, save);
+  const { body } = content;
+  const token = String(fields.get('reply_token') ?? '');
   const email = await parseStored(env, message);
   const target = envelope(product, message, email);
-  if (!timingSafeEqual(mac, await signature(env, session, message, target, id))) {
+  const draft = await getDraft(env, product.id, author, message.id, true);
+  if (Number(fields.get('revision') || 0) !== (draft?.updated_at ?? 0)) throw new HttpError(409, 'The reply draft changed. Reopen this message.');
+  if (save) {
+    await saveDraft(env, product.id, author, draft, message.id, target, content);
+    return 'draft';
+  }
+  const match = /^(reply_[a-z0-9]{20})\.(\d{1,12})\.([\w-]{43})$/.exec(token);
+  if (!match) throw new HttpError(400, 'Reload this message before replying.');
+  const [, id, revision, mac] = match;
+  if (!timingSafeEqual(mac, await signature(env, session, message, target, id, Number(revision)))) {
     throw new HttpError(409, 'The message or sign-in has changed. Reload before replying.');
   }
   if (!env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) throw new HttpError(503, 'Configure Amazon SES to send replies.');
@@ -119,38 +121,22 @@ export async function sendInboxReply(env: Env, product: Product, message: Inboun
                    THEN 'suppressed' ELSE 'queued' END, ?, ?
        FROM products p JOIN inbound_messages i ON i.product_id = p.id
        JOIN mailboxes b ON b.product_id = p.id AND b.local_part = i.mailbox
-       WHERE p.id = ? AND p.domain = ? AND i.id = ? AND i.status != 'spam'
+       WHERE p.id = ? AND p.domain = ? AND i.id = ? AND i.status != 'spam' AND i.trashed_at IS NULL
+         AND ? = (SELECT count(DISTINCT t.id) + count(r.message_id) FROM inbound_messages t
+                  LEFT JOIN inbox_replies r ON r.inbound_id=t.id WHERE t.product_id=p.id AND t.thread_id=i.thread_id)
        ON CONFLICT(id) DO NOTHING`,
-    ).bind(id, to, from, to, subject, to, time, time, product.id, product.domain, message.id),
+    ).bind(id, to, from, to, subject, to, time, time, product.id, product.domain, message.id, Number(revision)),
     env.DB.prepare(
       `INSERT INTO inbox_replies (message_id, inbound_id, body)
        SELECT id, ?, ? FROM messages WHERE id = ? AND product_id = ?
        ON CONFLICT(message_id) DO NOTHING`,
     ).bind(message.id, body, id, product.id),
+    sentCopy(env, product.id, author, id, subject, content, true),
   ]);
   if (!claim.meta.changes) {
-    throw new HttpError(409, 'This form was already submitted or the mailbox changed. Check the conversation before sending again.');
+    throw new HttpError(409, 'The conversation or mailbox changed. Check for a newer reply before sending again.');
   }
-  const status = await env.DB.prepare('SELECT status FROM messages WHERE id = ? AND product_id = ?').bind(id, product.id).first<string>('status');
-  if (status === 'suppressed') throw new HttpError(409, 'Reply blocked. This address is on the suppression list.');
-  if (status !== 'queued') throw new HttpError(409, 'Reply was not sent. Check the conversation before sending again.');
-
-  let sesId: string;
-  try {
-    sesId = await sesSend(env, {
-      from, to, replyTo: from, subject, text: body, headers: replyHeaders(email), retries: 0,
-      tags: { mr_product: product.slug, mr_stream: 'reply', mr_message: id },
-    });
-    if (!sesId) throw new Error('Missing SES message ID');
-  } catch (e) {
-    const rejected = e instanceof AwsError && e.status >= 400 && e.status < 500;
-    const error = rejected
-      ? 'Amazon SES rejected the reply. Check the mailbox identity, region and sending permissions.'
-      : 'Amazon SES did not confirm the send. Check delivery before retrying to avoid duplicate replies.';
-    await env.DB.prepare('UPDATE messages SET status = ?, error = ?, updated_at = ? WHERE id = ? AND product_id = ?')
-      .bind(rejected ? 'failed' : 'queued', error, now(), id, product.id).run();
-    throw new HttpError(502, error);
-  }
-  await env.DB.prepare("UPDATE messages SET status = 'sent', ses_message_id = ?, updated_at = ? WHERE id = ? AND product_id = ?")
-    .bind(sesId, now(), id, product.id).run();
+  await deliverMail(env, product, id, target, content, replyHeaders(email));
+  if (draft) await discardDraft(env, product.id, author, draft.id, draft.updated_at);
+  return 'sent';
 }

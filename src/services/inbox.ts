@@ -34,7 +34,7 @@ export function cloudflareAuthResults(email: Pick<Email, 'headers'>): AuthResult
 /** Clear forgeries go to Spam; anything merely unauthenticated still lands in the inbox. */
 const looksForged = (a: AuthResults) => a.dmarc === 'fail' || (a.spf === 'fail' && a.dkim !== 'pass');
 
-function snippetOf(email: Email): string {
+export function searchableText(email: Email): string {
   const source = email.text || (email.html || '').replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ');
   return source
     .replace(/&nbsp;/g, ' ')
@@ -43,7 +43,7 @@ function snippetOf(email: Email): string {
     .replace(/&gt;/g, '>')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 240);
+    .slice(0, 64_000);
 }
 
 const attachmentSize = (content: Email['attachments'][number]['content']) =>
@@ -95,11 +95,12 @@ export async function receiveEmail(env: Env, message: Pick<ForwardableEmailMessa
     });
     if (sentIds.length) {
       thread = await env.DB.prepare(
-        `SELECT i.thread_id FROM messages m JOIN inbox_replies r ON r.message_id = m.id
-         JOIN inbound_messages i ON i.id = r.inbound_id AND i.product_id = m.product_id
-         WHERE m.product_id = ? AND i.mailbox = ? AND m.ses_message_id IN (${sentIds.map(() => '?').join(',')})
+        `SELECT COALESCE(i.thread_id, m.id) AS thread_id FROM messages m LEFT JOIN inbox_replies r ON r.message_id = m.id
+         LEFT JOIN inbound_messages i ON i.id = r.inbound_id AND i.product_id = m.product_id
+         WHERE m.product_id = ? AND (i.mailbox = ? OR (m.template_key = 'inbox-compose' AND m.stream = 'reply' AND m.from_email = ?))
+           AND m.ses_message_id IN (${sentIds.map(() => '?').join(',')})
          ORDER BY m.created_at DESC LIMIT 1`,
-      ).bind(product.id, mailbox, ...sentIds).first<string>('thread_id');
+      ).bind(product.id, mailbox, mailbox + '@' + product.domain, ...sentIds).first<string>('thread_id');
     }
   }
   const contactId = await env.DB.prepare('SELECT id FROM contacts WHERE product_id = ? AND email = ?').bind(product.id, fromEmail).first<string>('id');
@@ -109,7 +110,8 @@ export async function receiveEmail(env: Env, message: Pick<ForwardableEmailMessa
 
   const r2Key = `${product.id}/${id}.eml`;
   await env.INBOX.put(r2Key, raw, { httpMetadata: { contentType: 'message/rfc822' } });
-  const stored = await env.DB.prepare(
+  const search = searchableText(email);
+  const [stored] = await env.DB.batch([env.DB.prepare(
     `INSERT INTO inbound_messages (id, product_id, thread_id, to_address, mailbox, from_email, from_name, subject, snippet, message_id,
        attachments, size, r2_key, spf, dkim, dmarc, status, contact_id, received_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -117,10 +119,12 @@ export async function receiveEmail(env: Env, message: Pick<ForwardableEmailMessa
   )
     .bind(
       id, product.id, thread || id, to, mailbox, fromEmail, sender?.name?.trim() || null,
-      email.subject?.trim() || null, snippetOf(email) || null, messageId, JSON.stringify(attachments), raw.byteLength, r2Key,
+      email.subject?.trim() || null, search.slice(0, 240) || null, messageId, JSON.stringify(attachments), raw.byteLength, r2Key,
       auth.spf, auth.dkim, auth.dmarc, looksForged(auth) ? 'spam' : 'inbox', contactId, now(),
-    )
-    .run();
+    ),
+    env.DB.prepare('INSERT INTO inbox_search(inbound_id, body) SELECT id, ? FROM inbound_messages WHERE id=? AND product_id=?')
+      .bind(search, id, product.id),
+  ]);
   // Only the winner of concurrent deliveries may trigger inbox actions.
   if (!stored.meta.changes) {
     await env.INBOX.delete(r2Key);
@@ -288,66 +292,127 @@ export const inboxReady = (d: InboxDomain | null) => !!d && d.routing_status ===
 // Reading
 // =====================================================================
 
+export type Folder = InboxStatus | 'trash' | 'snoozed' | 'starred' | 'assigned' | 'sent' | 'drafts';
+export type InboxMessage = InboundMessage & {
+  trashed_at: number | null;
+  starred_at: number | null;
+  snoozed_until: number | null;
+  assignee: string | null;
+};
+export function messageFolder(message: InboxMessage): Folder {
+  return message.trashed_at ? 'trash' : (message.snoozed_until ?? 0) > now() ? 'snoozed' : message.status;
+}
+
 export interface InboxFilter {
-  status: InboxStatus;
+  status: Folder;
   mailbox?: string;
   q?: string;
   unread?: boolean;
   selected?: string;
+  label?: string;
+  page?: string;
+  actor: string;
 }
 
-export async function listInbox(env: Env, productId: string, filter: InboxFilter, limit = 100) {
-  let sql = 'SELECT * FROM inbound_messages WHERE product_id = ? AND status = ?';
-  const args: unknown[] = [productId, filter.status];
-  if (filter.unread) {
-    // Keep the open row in place until the reader leaves it.
-    sql += ' AND (read_at IS NULL OR id = ?)';
-    args.push(filter.selected ?? null);
+export const PAGE_SIZE = 50;
+const storedFolder = `CASE WHEN trashed_at IS NOT NULL THEN 'trash' WHEN snoozed_until > ? THEN 'snoozed' ELSE status END`;
+const sentFilter = `m.stream='reply' AND m.template_key IN ('inbox-compose','inbox-reply','inbox-forward')
+  AND m.status NOT IN ('failed','queued','suppressed')`;
+
+type ListRow = Pick<InboundMessage, 'id' | 'from_name' | 'from_email' | 'subject' | 'received_at' | 'read_at' | 'snippet'> & {
+  attachments: string;
+  starred_at?: number;
+  assignee?: string;
+  labels?: string;
+};
+
+export async function listInbox(env: Env, productId: string, filter: InboxFilter) {
+  const { status, mailbox, q, actor } = filter;
+  const args: (string | number | null)[] = [productId];
+  let sql: string;
+  if (status === 'sent' || status === 'drafts') {
+    const drafts = status === 'drafts';
+    const source = drafts
+      ? `SELECT id, from_email, to_email, subject, body, '[]' AS files, updated_at AS dt FROM inbox_drafts WHERE product_id=? AND author=?`
+      : `SELECT m.id, m.from_email, m.to_email, COALESCE(s.subject, m.subject, 'Forwarded message') AS subject,
+           COALESCE(s.body, r.body, '') AS body, COALESCE(s.files, '[]') AS files, m.created_at AS dt
+         FROM messages m LEFT JOIN inbox_sent s ON s.message_id=m.id LEFT JOIN inbox_replies r ON r.message_id=m.id
+         WHERE m.product_id=? AND ${sentFilter}`;
+    if (drafts) args.push(actor);
+    sql = `SELECT id, COALESCE(NULLIF(to_email,''),'No recipient') AS from_email, NULL AS from_name, subject,
+      substr(body,1,240) AS snippet, files AS attachments, dt AS received_at, dt AS read_at FROM (${source}) WHERE 1=1`;
+    if (mailbox) { sql += ` AND substr(from_email,1,instr(from_email,'@')-1)=?`; args.push(mailbox); }
+    if (q) {
+      sql += ` AND instr(lower(to_email || ' ' || subject || ' ' || body), lower(?)) > 0`;
+      args.push(q);
+    }
+  } else {
+    sql = `SELECT i.id, i.from_name, i.from_email, i.subject, i.snippet, i.received_at, i.read_at, i.attachments,
+      i.starred_at, i.assignee, (SELECT group_concat(label, ', ') FROM inbox_labels WHERE inbound_id=i.id) AS labels
+      FROM inbound_messages i WHERE i.product_id=?`;
+    if (status === 'starred') sql += ' AND starred_at IS NOT NULL AND trashed_at IS NULL';
+    else if (status === 'assigned') { sql += ' AND assignee=? AND trashed_at IS NULL'; args.push(actor); }
+    else { sql += ` AND (${storedFolder}) = ?`; args.push(now(), status); }
+    if (filter.unread) { sql += ' AND (read_at IS NULL OR id = ?)'; args.push(filter.selected ?? null); }
+    if (mailbox) { sql += ' AND mailbox=?'; args.push(mailbox); }
+    if (filter.label) {
+      sql += ' AND EXISTS (SELECT 1 FROM inbox_labels WHERE inbound_id=i.id AND label=?)';
+      args.push(filter.label);
+    }
+    if (q) {
+      sql += ` AND (instr(lower(i.from_email || ' ' || ifnull(i.from_name,'') || ' ' || ifnull(i.subject,'') || ' ' || ifnull(i.snippet,'')),lower(?)) > 0
+        OR EXISTS (SELECT 1 FROM inbox_search WHERE inbound_id=i.id AND instr(lower(body),lower(?))>0))`;
+      args.push(q, q);
+    }
   }
-  if (filter.mailbox) (sql += ' AND mailbox = ?'), args.push(filter.mailbox);
-  if (filter.q) {
-    sql += ' AND (from_email LIKE ? OR from_name LIKE ? OR subject LIKE ?)';
-    const like = `%${filter.q}%`;
-    args.push(like, like, like);
-  }
-  sql += ' ORDER BY received_at DESC LIMIT ?';
-  args.push(limit);
-  return (await env.DB.prepare(sql).bind(...args).all<InboundMessage>()).results;
+  sql += ' ORDER BY received_at DESC, id DESC LIMIT ? OFFSET ?';
+  args.push(PAGE_SIZE + 1, (Number(filter.page || 1) - 1) * PAGE_SIZE);
+  return (await env.DB.prepare(sql).bind(...args).all<ListRow>()).results;
 }
 
-/** Check folder membership and unread counts without loading message rows or addresses. */
-export async function inboxSummary(env: Env, productId: string, opened?: InboundMessage) {
-  const rows = (
-    await env.DB.prepare(
-      `SELECT status, count(*) AS total, sum(read_at IS NULL) AS unread, max(received_at) AS latest
-       FROM inbound_messages WHERE product_id = ? GROUP BY status`,
-    ).bind(productId).all<{ status: InboxStatus; total: number; unread: number; latest: number }>()
-  ).results;
-  const by = (status: InboxStatus) => {
-    const row = rows.find(r => r.status === status);
-    return { total: row?.total ?? 0, unread: row?.unread ?? 0 };
-  };
-  const counts = { inbox: by('inbox'), archived: by('archived'), spam: by('spam') };
-  // Opening one unread message is an expected difference from the list already on screen.
-  const version = (before: boolean) => (['inbox', 'archived', 'spam'] as const).flatMap(status => {
-    const { total, unread } = counts[status];
-    const justRead = before && opened?.status === status && opened.read_at == null;
-    return [total, unread + (justRead ? 1 : 0), rows.find(r => r.status === status)?.latest ?? 0];
+/** All folders share the same stamp. Opening a message can affect more than one unread count. */
+export async function inboxSummary(env: Env, productId: string, opened?: InboxMessage, actor = '') {
+  const rows = (await env.DB.prepare(
+    `WITH incoming AS (
+       SELECT ${storedFolder} AS folder, starred_at, assignee, read_at, max(received_at, ifnull(tools_updated_at,0)) AS latest
+       FROM inbound_messages WHERE product_id=?
+     ), folders AS (
+       SELECT folder, read_at, latest FROM incoming
+       UNION ALL SELECT 'starred', read_at, latest FROM incoming WHERE starred_at IS NOT NULL AND folder!='trash'
+       UNION ALL SELECT 'assigned', read_at, latest FROM incoming WHERE assignee=? AND folder!='trash'
+     )
+     SELECT folder, count(*) AS total, sum(read_at IS NULL) AS unread, max(latest) AS latest FROM folders GROUP BY folder
+     UNION ALL SELECT 'drafts', count(*), 0, max(updated_at) FROM inbox_drafts WHERE product_id=? AND author=?
+     UNION ALL SELECT 'sent', count(*), 0, max(m.created_at) FROM messages m WHERE m.product_id=? AND ${sentFilter}`,
+  ).bind(now(), productId, actor, productId, actor, productId).all<{ folder: Folder; total: number; unread: number; latest: number }>()).results;
+  const folders: Folder[] = ['inbox', 'archived', 'spam', 'trash', 'starred', 'snoozed', 'assigned', 'sent', 'drafts'];
+  const counts = {} as Record<Folder, { total: number; unread: number }>;
+  for (const folder of folders) {
+    const row = rows.find(r => r.folder === folder);
+    counts[folder] = { total: row?.total ?? 0, unread: row?.unread ?? 0 };
+  }
+  const version = (before: boolean) => folders.flatMap(folder => {
+    const { total, unread } = counts[folder];
+    const justRead = before && opened && opened.read_at == null && (messageFolder(opened) === folder ||
+      (!opened.trashed_at && (folder === 'starred' && opened.starred_at || folder === 'assigned' && opened.assignee === actor)));
+    return [total, unread + (justRead ? 1 : 0), rows.find(r => r.folder === folder)?.latest ?? 0];
   }).join('.');
   return { counts, stamp: version(false), beforeOpen: version(true) };
 }
 
-export async function inboxCounts(env: Env, productId: string) {
-  const [{ counts, stamp }, mailboxes] = await Promise.all([
-    inboxSummary(env, productId),
+export async function inboxCounts(env: Env, productId: string, actor = '') {
+  const [{ counts, stamp }, mailboxes, labels] = await Promise.all([
+    inboxSummary(env, productId, undefined, actor),
     env.DB.prepare('SELECT mailbox, count(*) AS total FROM inbound_messages WHERE product_id = ? GROUP BY mailbox ORDER BY total DESC')
       .bind(productId).all<{ mailbox: string; total: number }>(),
+    env.DB.prepare('SELECT DISTINCT l.label FROM inbox_labels l JOIN inbound_messages i ON i.id=l.inbound_id WHERE i.product_id=? ORDER BY l.label')
+      .bind(productId).all<{ label: string }>(),
   ]);
-  return { ...counts, mailboxes: mailboxes.results, stamp };
+  return { counts, mailboxes: mailboxes.results, labels: labels.results.map(row => row.label), stamp };
 }
 
 export async function requireInboundMessage(env: Env, productId: string, id: string) {
-  const m = await env.DB.prepare('SELECT * FROM inbound_messages WHERE id = ? AND product_id = ?').bind(id, productId).first<InboundMessage>();
+  const m = await env.DB.prepare('SELECT * FROM inbound_messages WHERE id = ? AND product_id = ?').bind(id, productId).first<InboxMessage>();
   if (!m) throw new HttpError(404, 'Message not found', 'not_found');
   return m;
 }
@@ -367,11 +432,13 @@ export const listedAttachments = (email: Email) => email.attachments.filter((a) 
 export const markRead = (env: Env, m: InboundMessage) =>
   m.read_at ? Promise.resolve() : env.DB.prepare('UPDATE inbound_messages SET read_at = ? WHERE id = ?').bind(now(), m.id).run().then(() => {});
 
-export async function setInboxStatus(env: Env, m: InboundMessage, status: InboxStatus) {
-  await env.DB.prepare('UPDATE inbound_messages SET status = ? WHERE id = ?').bind(status, m.id).run();
+export async function setInboxStatus(env: Env, m: InboxMessage, status: InboxStatus | 'trash' | 'restore') {
+  const trash = status === 'trash';
+  await env.DB.prepare('UPDATE inbound_messages SET status=?, trashed_at=?, snoozed_until=NULL, tools_updated_at=? WHERE id=? AND product_id=?')
+    .bind(trash || status === 'restore' ? m.status : status, trash ? now() : null, now(), m.id, m.product_id).run();
 }
 
-export const attachmentsOf = (m: InboundMessage) => parseJson<AttachmentInfo[]>(m.attachments, []);
+export const attachmentsOf = (m: Pick<InboundMessage, 'attachments'>) => parseJson<AttachmentInfo[]>(m.attachments, []);
 
 // =====================================================================
 // Showing a message's HTML safely

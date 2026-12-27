@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { migrate } from './test-migrations.mjs';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,11 +13,7 @@ const platform = await getPlatformProxy({ persist: false, remoteBindings: false 
 const dir = await mkdtemp(path.join(tmpdir(), 'mailroom-mcp-'));
 try {
   const { DB } = platform.env;
-  for (const migration of (await readdir('migrations')).sort()) {
-    const sql = await readFile('migrations/' + migration, 'utf8');
-    const statements = sql.replace(/--.*$/gm, '').split(';').map((s) => s.trim()).filter(Boolean);
-    await DB.batch(statements.map((s) => DB.prepare(s)));
-  }
+  await migrate(DB);
   const outfile = path.join(dir, 'worker.mjs');
   await build({
     entryPoints: ['src/index.ts'], outfile, bundle: true, platform: 'node', format: 'esm',

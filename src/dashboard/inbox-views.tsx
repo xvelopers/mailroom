@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import { Archive, AtSign, Forward, Inbox, Mail, Paperclip, Reply, ShieldAlert } from 'lucide-react';
+import { Archive, AtSign, Clock, FilePenLine, Forward, Inbox, Mail, Paperclip, Reply, Send, ShieldAlert, Star, Tag, Trash2, UserRound } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ago } from './feedback';
 import { projectPath } from './shell';
@@ -27,6 +27,9 @@ export type MailRow = {
   snippet: string | null;
   read_at: number | null;
   attachmentCount: number;
+  starred?: boolean;
+  assignee?: string;
+  labels?: string;
 };
 
 export type MailView = {
@@ -36,6 +39,10 @@ export type MailView = {
   mailbox?: string;
   q?: string;
   unread?: string;
+  page?: string;
+  hasMore?: boolean;
+  label?: string;
+  labels?: string[];
   addresses: string[];
   counts: Record<InboxStatus, { total: number; unread: number }>;
   rows: MailRow[];
@@ -44,17 +51,18 @@ export type MailView = {
   empty: string;
 };
 
-export function mailLink(view: Pick<MailView, 'slug' | 'status' | 'mailbox' | 'q' | 'unread'>, id?: string) {
-  const { slug, status, mailbox, q, unread } = view;
-  const filters = { mailbox, q, unread };
-  return id ? messagePath(slug, id) + mailQuery(filters)
+export function mailLink(view: Pick<MailView, 'slug' | 'status' | 'mailbox' | 'q' | 'unread' | 'label' | 'page'>, id?: string) {
+  const { slug, status, mailbox, q, unread, label, page } = view;
+  const incoming = !['sent', 'drafts'].includes(status);
+  const filters = { mailbox, q, unread: incoming ? unread : undefined, label: incoming ? label : undefined, page };
+  return id ? messagePath(slug, id) + mailQuery({ ...filters, status: ['inbox', 'archived', 'spam'].includes(status) ? undefined : status })
     : inboxPath(slug, { status: status === 'inbox' ? undefined : status, ...filters });
 }
 
-export function MailComposer({ id, children }: { id: 'reply' | 'forward'; children: ReactNode }) {
+export function MailComposer({ id, children, open }: { id: 'reply' | 'forward'; children: ReactNode; open?: boolean }) {
   const Icon = id === 'reply' ? Reply : Forward;
   return (
-    <details id={id} className="min-w-0 open:w-full">
+    <details id={id} open={open} className="min-w-0 open:w-full">
       <summary className={buttonVariants({ variant: 'outline', size: 'sm', className: 'gap-2 [&::-webkit-details-marker]:hidden' })}>
         <Icon aria-hidden="true" /> {id === 'reply' ? 'Reply' : 'Forward'}
       </summary>
@@ -63,10 +71,16 @@ export function MailComposer({ id, children }: { id: 'reply' | 'forward'; childr
   );
 }
 
-const folders = {
+export const folders = {
   inbox: { label: 'Inbox', icon: Inbox },
+  starred: { label: 'Starred', icon: Star },
+  assigned: { label: 'Assigned to me', icon: UserRound },
+  snoozed: { label: 'Snoozed', icon: Clock },
+  drafts: { label: 'Drafts', icon: FilePenLine },
+  sent: { label: 'Sent', icon: Send },
   archived: { label: 'Archived', icon: Archive },
   spam: { label: 'Spam', icon: ShieldAlert },
+  trash: { label: 'Trash', icon: Trash2 },
 } satisfies Record<string, { label: string; icon: typeof Inbox }>;
 
 const folderLink = (active: boolean) => buttonVariants({
@@ -90,7 +104,7 @@ export function InboxFolders(view: MailView) {
             const { total, unread } = counts[key];
             return (
               <li key={key}>
-                <a className={folderLink(key === status)} href={mailLink({ ...view, status: key })} aria-current={key === status ? 'page' : undefined}>
+                <a className={folderLink(key === status)} href={mailLink({ ...view, status: key, page: undefined, label: undefined })} aria-current={key === status ? 'page' : undefined}>
                   <Icon aria-hidden="true" className="size-4" />
                   <span className="min-w-0 flex-1 truncate">{label}</span>
                   <span className={cn('text-xs tabular-nums', unread ? 'font-semibold' : 'font-normal text-muted-foreground')}
@@ -107,7 +121,7 @@ export function InboxFolders(view: MailView) {
         <p className="mb-2 px-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Addresses</p>
         <ul className="space-y-0.5" aria-label="Addresses">
           <li>
-            <a className={folderLink(!mailbox)} href={mailLink({ ...view, mailbox: undefined })} aria-current={!mailbox ? 'true' : undefined}>
+            <a className={folderLink(!mailbox)} href={mailLink({ ...view, mailbox: undefined, page: undefined })} aria-current={!mailbox ? 'true' : undefined}>
               <Mail aria-hidden="true" className="size-4" />
               <span className="truncate">All addresses</span>
             </a>
@@ -116,7 +130,7 @@ export function InboxFolders(view: MailView) {
             const address = `${local}@${domain}`;
             return (
               <li key={local}>
-                <a title={address} className={folderLink(mailbox === local)} href={mailLink({ ...view, mailbox: local })}
+                <a title={address} className={folderLink(mailbox === local)} href={mailLink({ ...view, mailbox: local, page: undefined })}
                   aria-current={mailbox === local ? 'true' : undefined}>
                   <AtSign aria-hidden="true" className="size-3.5 text-muted-foreground" />
                   <span className="truncate">{address}</span>
@@ -126,6 +140,17 @@ export function InboxFolders(view: MailView) {
           })}
         </ul>
       </div>
+      {!!view.labels?.length && status !== 'drafts' && status !== 'sent' && (
+        <div className="mt-4 border-t px-2 pt-4">
+          <p className="mb-2 px-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Labels</p>
+          {view.labels.map(label => (
+            <a key={label} className={folderLink(label === view.label)} title={label}
+              href={mailLink({ ...view, label: label === view.label ? undefined : label, page: undefined })}>
+              <Tag /><span className="truncate">{label}</span>
+            </a>
+          ))}
+        </div>
+      )}
     </nav>
   );
 }
@@ -155,7 +180,9 @@ export function SenderAvatar({ message }: { message: Pick<MailRow, 'from_name' |
 export function InboxList(view: MailView) {
   const { rows, counts, status, selected, empty } = view;
   const unreadOnly = view.unread === '1';
-  const filtered = !!(view.q || view.mailbox);
+  const filtered = !!(view.q || view.mailbox || view.label);
+  const outgoing = status === 'sent' || status === 'drafts';
+  const page = Number(view.page || 1);
   const count = filtered ? rows.length : unreadOnly ? counts[status].unread : counts[status].total;
   return (
     <section className="mail-list flex min-h-0 min-w-0 flex-col bg-card text-card-foreground" aria-label="Message list">
@@ -166,11 +193,11 @@ export function InboxList(view: MailView) {
             {count}<span className="sr-only">{filtered ? ' shown' : unreadOnly ? ' unread' : ' total'}</span>
           </span>
         </div>
-        <nav aria-label="Read status" className="flex shrink-0 divide-x overflow-hidden rounded-md border">
+        {!outgoing && <nav aria-label="Read status" className="flex shrink-0 divide-x overflow-hidden rounded-md border">
           {(['All', 'Unread'] as const).map((label) => {
             const active = (label === 'Unread') === unreadOnly;
             return (
-              <a key={label} href={mailLink({ ...view, unread: label === 'Unread' ? '1' : undefined })}
+              <a key={label} href={mailLink({ ...view, unread: label === 'Unread' ? '1' : undefined, page: undefined })}
                 aria-current={active ? 'true' : undefined}
                 className={buttonVariants({
                   variant: 'ghost', size: 'sm',
@@ -180,8 +207,10 @@ export function InboxList(view: MailView) {
               </a>
             );
           })}
-        </nav>
+        </nav>}
       </header>
+      {view.label && <a className="flex items-center gap-2 border-b px-4 py-2 text-xs hover:bg-muted"
+        href={mailLink({ ...view, label: undefined, page: undefined })}><Tag className="size-3" />{view.label} ×</a>}
       <ul aria-label="Messages" data-message-list className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {rows.map((m) => {
           const active = m.id === selected;
@@ -203,7 +232,8 @@ export function InboxList(view: MailView) {
                 <span className="grid min-w-0 flex-1 grid-cols-1 gap-0.5">
                   <span className="flex min-w-0 items-center gap-1.5">
                     <span className={cn('min-w-0 flex-1 truncate text-sm leading-5', m.read_at ? 'font-medium' : 'font-semibold')}
-                      title={m.from_email}>{m.from_name || m.from_email}</span>
+                      title={m.from_email}>{outgoing && 'To '}{m.from_name || m.from_email}</span>
+                    {m.starred && <Star aria-label="Starred" className="size-3.5 fill-current text-warning" />}
                     {!m.read_at && <span className="size-1.5 shrink-0 rounded-full bg-foreground"><span className="sr-only">Unread</span></span>}
                     <time dateTime={received.toISOString()} title={received.toUTCString()} className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{ago(m.received_at, view.now)}</time>
                   </span>
@@ -214,6 +244,9 @@ export function InboxList(view: MailView) {
                     {attachments > 0 && <Paperclip className="size-3.5 shrink-0 text-muted-foreground" aria-label={`${attachments} ${attachments === 1 ? 'attachment' : 'attachments'}`} />}
                   </span>
                   {m.snippet && <span className="truncate text-xs leading-[18px] text-muted-foreground">{m.snippet}</span>}
+                  {(m.assignee || m.labels) && <span className="truncate text-[11px] font-medium text-muted-foreground">
+                    {[m.labels, m.assignee].filter(Boolean).join(' · ')}
+                  </span>}
                 </span>
               </a>
             </li>
@@ -227,6 +260,13 @@ export function InboxList(view: MailView) {
           </li>
         )}
       </ul>
+      {(page > 1 || view.hasMore) && <nav className="flex items-center justify-between border-t px-3 py-2 text-xs" aria-label="Message pages">
+        {page > 1 ? <a className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+          href={mailLink({ ...view, page: page === 2 ? undefined : String(page - 1) })}>Newer</a> : <span />}
+        <span className="text-muted-foreground">Page {page}</span>
+        {view.hasMore ? <a className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+          href={mailLink({ ...view, page: String(page + 1) })}>Older</a> : <span />}
+      </nav>}
     </section>
   );
 }

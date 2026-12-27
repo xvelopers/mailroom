@@ -21,6 +21,23 @@ SELECT t.id || '-en', t.id, 'en', 'Welcome to {{ product.name }}',
        '<p>Hi {{ user.first_name | "there" }},</p><p>Welcome to {{ product.name }}.</p>', unixepoch() * 1000
 FROM templates t WHERE t.id IN ('demo-fieldwork-welcome', 'demo-northstar-welcome', 'demo-studio-welcome');
 
+-- A paused example with two paths. No enrollments or scheduled sends.
+INSERT OR IGNORE INTO event_types (id,product_id,name,created_at,updated_at) VALUES
+  ('demo-fieldwork-start','demo-fieldwork','user.signed_up',unixepoch()*1000,unixepoch()*1000),
+  ('demo-fieldwork-goal','demo-fieldwork','workspace.created',unixepoch()*1000,unixepoch()*1000);
+INSERT OR IGNORE INTO sequences (id,product_id,key,name,trigger_event,goal_event,status,created_at,updated_at)
+  VALUES ('demo-fieldwork-flow','demo-fieldwork','getting-started','Getting started','user.signed_up','workspace.created','paused',unixepoch()*1000,unixepoch()*1000);
+INSERT OR IGNORE INTO sequence_steps (id,sequence_id,position,delay_minutes,template_key,wait_event,timeout_minutes,parent_step_id,branch,created_at)
+  SELECT 'demo-fieldwork-wait',id,1,0,'','workspace.created',1440,NULL,NULL,unixepoch()*1000 FROM sequences
+  WHERE id='demo-fieldwork-flow' AND NOT EXISTS (SELECT 1 FROM sequence_steps WHERE sequence_id='demo-fieldwork-flow');
+INSERT OR IGNORE INTO sequence_steps (id,sequence_id,position,delay_minutes,template_key,parent_step_id,branch,created_at)
+  SELECT 'demo-fieldwork-reminder',sequence_id,2,0,'welcome',id,'else',unixepoch()*1000 FROM sequence_steps
+  WHERE id='demo-fieldwork-wait' AND wait_event='workspace.created' AND (SELECT count(*) FROM sequence_steps WHERE sequence_id='demo-fieldwork-flow')=1;
+
+INSERT OR IGNORE INTO contacts (id,product_id,email,locale,attributes,created_at,updated_at)
+SELECT 'demo-fieldwork-' || alias,'demo-fieldwork',alias || '@example.test','en',json_object('plan',plan),unixepoch()*1000,unixepoch()*1000
+FROM (SELECT 'alex' AS alias,'trial' AS plan UNION ALL SELECT 'sam','trial' UNION ALL SELECT 'morgan','team');
+
 WITH RECURSIVE calendar(day) AS (
   SELECT 0 UNION ALL SELECT day + 1 FROM calendar WHERE day < 29
 ), counter(number) AS (

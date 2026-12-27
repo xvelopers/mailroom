@@ -1,0 +1,227 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { getPlatformProxy } from 'wrangler';
+import { migrate } from './test-migrations.mjs';
+import { Mailroom } from '../sdk/index.ts';
+
+// All database state is disposable. Simulate SES responses, including a failed send.
+const dir = await mkdtemp(path.join(tmpdir(), 'mailroom-automation-'));
+const emptyEnv = path.join(dir, 'test.env');
+await writeFile(emptyEnv, '');
+const platform = await getPlatformProxy({ persist: false, remoteBindings: false, envFiles: [emptyEnv] });
+const originalFetch = globalThis.fetch;
+try {
+  const { DB } = platform.env;
+  const sql = (query, ...values) => DB.prepare(query).bind(...values);
+  await migrate(DB);
+  const outfile = path.join(dir, 'automation.mjs');
+  await build({
+    stdin: { contents: `
+      export * from './src/services/sequences';
+      export { upsertEventType, deleteEventType } from './src/services/events';
+      export { requireProduct } from './src/services/products';
+      export { upsertTemplate } from './src/services/templates';
+      export { default as worker } from './src/index';
+    `, resolveDir: process.cwd() },
+    outfile, bundle: true, platform: 'node', format: 'esm',
+    banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+  });
+  const service = await import(pathToFileURL(outfile));
+  const env = {
+    DB, APP_SECRET: 'test-secret', APP_URL: 'https://mailroom.example', ALLOWED_EMAILS: 'admin@example.test',
+    AWS_ACCESS_KEY_ID: 'test-access', AWS_SECRET_ACCESS_KEY: 'test-secret', AWS_REGION: 'us-east-1',
+  };
+  const sent = [];
+  let fail = false;
+  globalThis.fetch = async (req) => {
+    assert.equal(new URL(req.url).hostname, 'email.us-east-1.amazonaws.com');
+    sent.push((await req.json()).Content.Simple.Subject.Data);
+    if (fail) return Response.json({ message: 'Rejected' }, { status: 400 });
+    return Response.json({ MessageId: 'ses-' + sent.length });
+  };
+  for (const id of ['one', 'two']) {
+    await sql('INSERT INTO products(id,slug,name,domain,from_name,created_at,updated_at) VALUES (?,?,?,?,?,1,1)',
+      id, id, id, id + '.example', id).run();
+    for (const name of ['signup', 'purchase', 'upgrade', 'cancel', 'ready', 'retry', 'linear', 'again']) {
+      await service.upsertEventType(env, id, name, {});
+    }
+  }
+  const product = await service.requireProduct(env, 'one');
+  const other = await service.requireProduct(env, 'two');
+  for (const key of ['premium', 'welcome', 'reminder', 'followup', 'login']) {
+    await service.upsertTemplate(env, product, key, {
+      stream: key === 'login' ? 'auth' : 'updates', variants: [{ subject: key, text: key }],
+    });
+  }
+  const save = (key, body) => service.upsertSequence(env, product, key, body);
+  const track = (id, event, attributes = {}, properties = {}, p = product) =>
+    service.trackEvent(env, p, { user: { id, email: id + '@example.test', attributes }, event, properties });
+  const enrollment = (id) => sql('SELECT * FROM enrollments WHERE id=?', id).first();
+  const due = () => service.processDue(env);
+  const condition = { source: 'contact', field: 'plan', operator: 'equals', value: 'pro' };
+  const flow = await save('onboard', {
+    trigger_event: 'signup', exit_events: ['cancel'], goal_event: 'purchase',
+    steps: [
+      { condition, then: [{ template: 'premium' }], else: [
+        { wait_for: { event: 'upgrade', timeout: '1d' },
+          then: [{ template: 'welcome' }], else: [{ template: 'reminder' }] },
+      ] },
+      { template: 'followup', delay: '2d' },
+    ],
+  });
+  assert.equal(flow.steps[0].else[0].wait_for.timeout, '1d');
+  assert.equal(flow.goal.rate, null);
+  for (const invalid of [
+    { steps: [{ condition, then: [{ template: 'login' }] }] },
+    { steps: [{ wait_for: { event: 'unknown', timeout: '5m' } }] },
+    { steps: [{ wait_for: { event: 'cancel', timeout: '5m' } }] },
+    { steps: [{ wait_for: { event: 'upgrade', timeout: 0 } }] },
+    { steps: [flow.steps[1], flow.steps[1]] },
+    { steps: [{ condition: { ...condition, operator: 'unsupported' } }] },
+    { goal_event: 'undeclared' },
+  ]) await assert.rejects(save('onboard', invalid), (e) => e.status === 400);
+  for (const event of ['purchase', 'upgrade']) {
+    await assert.rejects(service.deleteEventType(env, 'one', event), { code: 'event_in_use' });
+  }
+  const pro = (await track('pro', 'signup', { plan: 'pro' })).sequences[0].enrollment_id;
+  await Promise.all([due(), due()]);
+  assert.deepEqual(sent, ['premium']);
+  assert.equal((await enrollment(pro)).last_step_id, flow.steps[0].then[0].id);
+  const free = (await track('free', 'signup')).sequences[0].enrollment_id;
+  await due();
+  const waiting = await enrollment(free);
+  assert.equal(waiting.waiting_event, 'upgrade');
+  assert.equal(waiting.next_run_at, waiting.enrolled_at + 86_400_000);
+  assert.deepEqual((await track('free', 'upgrade', {}, {}, other)).resumed, []);
+  await save('onboard', { steps: flow.steps });
+  assert.equal((await enrollment(free)).next_run_at, waiting.next_run_at);
+  assert.deepEqual((await track('free', 'upgrade')).resumed, ['onboard']);
+  await due();
+  assert.deepEqual(sent, ['premium', 'welcome']);
+  assert.equal((await enrollment(free)).last_step_id, flow.steps[0].else[0].then[0].id);
+
+  // Move the entire window into the past. A late event must follow the timeout branch.
+  const late = (await track('late', 'signup')).sequences[0].enrollment_id;
+  await due();
+  await sql('UPDATE enrollments SET advanced_at=?, next_run_at=1 WHERE id=?', Date.now() - 90_000_000, late).run();
+  assert.deepEqual((await track('late', 'upgrade')).resumed, []);
+  await due();
+  assert.equal(sent.at(-1), 'reminder');
+  const stopped = (await track('stopped', 'signup')).sequences[0].enrollment_id;
+  await due();
+  await track('stopped', 'cancel');
+  await track('stopped', 'upgrade');
+  assert.equal((await enrollment(stopped)).status, 'exited');
+
+  // Both paths rejoin, and one conversion can still occur after the last email.
+  await sql("UPDATE enrollments SET next_run_at=1 WHERE status='active'").run();
+  await due();
+  assert.deepEqual(sent.slice(-3), ['followup', 'followup', 'followup']);
+  await track('free', 'purchase');
+  await track('free', 'purchase');
+  await track('pro', 'purchase', {}, {}, other);
+  await sql('UPDATE enrollments SET enrolled_at=1 WHERE id=?', pro).run();
+  await track('pro', 'purchase');
+  const report = await save('onboard', { name: 'Updated' });
+  assert.deepEqual(report.goal, { event: 'purchase', window_days: 30, enrolled: 4, converted: 1, rate: 0.25 });
+  assert.equal((await save('onboard', { goal_event: 'ready' })).goal.enrolled, 0);
+
+  // The chosen path survives a failed send, changed attributes and a flow edit.
+  const retry = await save('retry', { trigger_event: 'retry', steps: [
+    { condition, then: [{ template: 'premium' }], else: [{ template: 'welcome' }] },
+  ] });
+  const failed = (await track('retry', 'retry', { plan: 'pro' })).sequences[0].enrollment_id;
+  fail = true;
+  await due();
+  fail = false;
+  const retryAt = (await enrollment(failed)).next_run_at;
+  await track('retry', 'ready', { plan: 'free' });
+  await save('retry', { steps: [...retry.steps, { template: 'followup', delay: '2d' }] });
+  assert.equal((await enrollment(failed)).next_run_at, retryAt);
+  await sql('UPDATE enrollments SET next_run_at=1 WHERE id=?', failed).run();
+  await due();
+  assert.deepEqual(sent.slice(-2), ['premium', 'premium']);
+
+  // A triggering event and a previously consumed event cannot satisfy a new wait.
+  await save('chain', { trigger_event: 'again', steps: [
+    { wait_for: { event: 'again', timeout: '1h' }, then: [
+      { wait_for: { event: 'again', timeout: '1h' }, then: [
+        { condition: { source: 'event', field: 'score', operator: 'gt', value: 3 }, then: [{ template: 'welcome' }] },
+      ] },
+    ] },
+  ] });
+  const chain = (await track('chained', 'again', {}, { score: 4 })).sequences[0].enrollment_id;
+  await due();
+  assert.equal((await enrollment(chain)).waiting_event, 'again');
+  await track('chained', 'again');
+  await due();
+  assert.equal((await enrollment(chain)).waiting_event, 'again');
+  await track('chained', 'again');
+  await due();
+  assert.equal((await enrollment(chain)).status, 'completed');
+  assert.equal(sent.at(-1), 'welcome');
+
+  // Legacy linear sequences keep their cursor when steps move and new emails are appended.
+  const linear = await save('legacy', { trigger_event: 'linear', resume_completed: true, steps: [
+    { delay: 0, template: 'welcome' }, { delay: 0, template: 'premium' },
+  ] });
+  const run = (await track('linear', 'linear')).sequences[0].enrollment_id;
+  await due();
+  await due();
+  assert.equal((await enrollment(run)).status, 'completed');
+  const before = sent.length;
+  await save('legacy', { steps: [...linear.steps.reverse(), { template: 'followup' }] });
+  await due();
+  assert.deepEqual(sent.slice(before), ['followup']);
+
+  // Exercise the standalone SDK and the actual dashboard editor against this worker.
+  const hash = (value) => createHash('sha256').update(value).digest('hex');
+  await sql('INSERT INTO api_keys(id,product_id,name,prefix,key_hash,created_at) VALUES (?,?,?,?,?,1)',
+    'demo', product.id, 'demo', 'demo', hash('demo')).run();
+  const client = new Mailroom({
+    baseUrl: env.APP_URL, apiKey: 'demo', product: product.slug,
+    fetch: async (url, init) => {
+      const tasks = [];
+      const response = await service.worker.fetch(new Request(url, init), env, { waitUntil: (task) => tasks.push(task) });
+      await Promise.all(tasks);
+      return response;
+    },
+  });
+  assert.equal((await client.whoami()).product.slug, product.slug);
+  const draft = await client.putSequence('draft', {
+    status: 'paused', trigger_event: 'ready', goal_event: 'upgrade', steps: [{
+      condition, then: [{ template: 'welcome' }], else: [{ wait_for: { event: 'again', timeout: '3h' } }],
+    }],
+  });
+  assert.equal(draft.steps[0].else[0].wait_for.timeout, '3h');
+  await sql('INSERT INTO sessions VALUES (?,?,?,?,?)', hash('admin'), 'admin@example.test', Date.now() + 60_000, Date.now(), null).run();
+  const dashboard = (fields) => service.worker.fetch(new Request(env.APP_URL + '/p/one/sequences/draft', {
+    headers: { origin: env.APP_URL, cookie: 'mr_session=admin', accept: 'application/vnd.mailroom.dashboard+json' },
+    ...(fields && { method: 'POST', body: new URLSearchParams(fields) }),
+  }), env);
+  const response = await dashboard();
+  assert.equal(response.status, 200);
+  const { html } = await response.json();
+  assert.match(html, /Event received/);
+  assert.match(html, /Timed out/);
+  assert.match(html, /Goal conversions/);
+  const form = {
+    name: 'Updated draft', revision: draft.updated_at, trigger_event: 'ready', goal_event: 'purchase',
+    flow_steps: JSON.stringify(draft.steps), entry: 'once', after: 'none',
+  };
+  assert.match((await dashboard(form)).headers.get('location'), /[?&]ok=/);
+  const updated = await client.getSequence('draft');
+  assert.equal(updated.goal.event, 'purchase');
+  assert.deepEqual(updated.steps, draft.steps);
+  assert.match((await dashboard(form)).headers.get('location'), /[?&]err=/);
+  console.log('Passed nested decisions, event waits, timeouts, retries, goal attribution, isolation and enrollment edits.');
+} finally {
+  globalThis.fetch = originalFetch;
+  await platform.dispose();
+  await rm(dir, { recursive: true, force: true });
+}

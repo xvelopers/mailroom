@@ -38,6 +38,13 @@ export interface SendArgs {
   subject: string;
   html?: string | null;
   text?: string | null;
+  attachments?: {
+    FileName: string;
+    ContentType: string;
+    RawContent: string;
+    ContentDisposition: 'ATTACHMENT';
+    ContentTransferEncoding: 'BASE64';
+  }[];
   headers?: Record<string, string>;
   tags?: Record<string, string>;
   /** Set to zero when a second send after an ambiguous error could duplicate a reply. */
@@ -56,6 +63,7 @@ export async function sesSend(env: Env, a: SendArgs): Promise<string> {
       Simple: {
         Subject: { Data: a.subject, Charset: 'UTF-8' },
         Body: body,
+        Attachments: a.attachments?.length ? a.attachments : undefined,
         Headers: a.headers ? Object.entries(a.headers).map(([Name, Value]) => ({ Name, Value })) : undefined,
       },
     },

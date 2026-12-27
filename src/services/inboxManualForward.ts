@@ -99,7 +99,7 @@ export async function sendInboxForward(
                  THEN 'suppressed' ELSE 'queued' END, ?, ?
      FROM products p JOIN inbound_messages i ON i.product_id = p.id
      JOIN mailboxes b ON b.product_id = p.id AND b.local_part = i.mailbox
-     WHERE p.id = ? AND p.domain = ? AND i.id = ? AND i.mailbox = ? AND i.status != 'spam'
+      WHERE p.id = ? AND p.domain = ? AND i.id = ? AND i.mailbox = ? AND i.status != 'spam' AND i.trashed_at IS NULL
      ON CONFLICT(id) DO NOTHING RETURNING status`,
   ).bind(id, content.from, to, to, time, time, product.id, product.domain, message.id, message.mailbox).first<string>('status');
   if (status === 'suppressed') throw new HttpError(409, 'Forward blocked. The recipient is on the suppression list.');

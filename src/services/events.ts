@@ -48,6 +48,11 @@ export async function sequencesUsing(env: Env, productId: string, name: string) 
 
 export async function deleteEventType(env: Env, productId: string, name: string) {
   const used = await sequencesUsing(env, productId, name);
+  const automation = await env.DB.prepare(
+    `SELECT key FROM sequences WHERE product_id=? AND (goal_event=? OR EXISTS
+       (SELECT 1 FROM sequence_steps WHERE sequence_id=sequences.id AND wait_event=?)) LIMIT 1`,
+  ).bind(productId, name, name).first<string>('key');
+  if (automation) throw new HttpError(409, `Event "${name}" is a goal or wait in "${automation}". Change that sequence first.`, 'event_in_use');
   if (used.starts.length || used.stops.length) {
     throw new HttpError(
       409,

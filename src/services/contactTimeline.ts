@@ -20,25 +20,41 @@ type Topic = {
 };
 type Suppression = { scope: 'global' | 'project'; reason: string; created_at: number };
 
+type Audience = 'api' | 'dashboard' | 'member';
+
+// Use the same projection in contact history and delivery logs. Inbox sends, including
+// forwards and standalone drafts, all use the reply stream. Old auth subjects can contain codes.
+export function messageVisibility(audience: Audience) {
+  if (audience === 'member') return {
+    fields: "NULL AS inbound_id, CASE WHEN m.stream = 'updates' THEN m.subject END AS subject, NULL AS error",
+    joins: '',
+    filter: "AND m.stream IN ('auth', 'updates')",
+  };
+  return {
+    fields: audience === 'dashboard' ? 'i.id AS inbound_id, m.subject, m.error' : 'i.id AS inbound_id',
+    joins: `LEFT JOIN inbox_replies r ON r.message_id = m.id
+            LEFT JOIN inbound_messages i ON i.id = r.inbound_id AND i.product_id = m.product_id`,
+    filter: '',
+  };
+}
+
 /** Match by exact Mailroom ID. Only unlinked mail (such as early sign-ins) falls back to the address. */
-export async function getContactTimeline(env: Env, productId: string, contactId: string, audience: 'api' | 'dashboard' = 'api') {
+export async function getContactTimeline(env: Env, productId: string, contactId: string, audience: Audience = 'api') {
   const { DB } = env;
   const person = await DB.prepare('SELECT * FROM contacts WHERE product_id = ? AND id = ?')
     .bind(productId, contactId).first<Contact & { created_at: number; updated_at: number }>();
   if (!person) throw new HttpError(404, 'Contact not found', 'not_found');
 
-  // Subject lines can include one-time codes. Keep them and provider errors out of API/MCP results.
-  const dashboard = audience === 'dashboard';
+  const visibility = messageVisibility(audience);
   const [messages, inbound, events, sequences, topics, suppressions] = await Promise.all([
     DB.prepare(`SELECT 'message' AS kind, m.id, m.created_at AS at, m.stream, m.template_key, m.status,
-                       m.updated_at, m.to_email, i.id AS inbound_id ${dashboard ? ', m.subject, m.error' : ''}
-                FROM messages m
-                LEFT JOIN inbox_replies r ON r.message_id = m.id
-                LEFT JOIN inbound_messages i ON i.id = r.inbound_id AND i.product_id = m.product_id
-                WHERE m.product_id = ? AND (m.contact_id = ? OR (m.contact_id IS NULL AND m.to_email = ?))
+                       m.updated_at, m.to_email, ${visibility.fields}
+                FROM messages m ${visibility.joins}
+                WHERE m.product_id = ? ${visibility.filter} AND (m.contact_id = ? OR (m.contact_id IS NULL AND m.to_email = ?))
                 ORDER BY m.created_at DESC, m.id DESC LIMIT ?`)
       .bind(productId, contactId, person.email, activityLimit).all<Message>(),
-    DB.prepare(`SELECT 'inbound' AS kind, id, received_at AS at, status, to_address ${dashboard ? ', subject' : ''}
+    audience === 'member' ? null :
+    DB.prepare(`SELECT 'inbound' AS kind, id, received_at AS at, status, to_address ${audience === 'dashboard' ? ', subject' : ''}
                 FROM inbound_messages
                 WHERE product_id = ? AND (contact_id = ? OR (contact_id IS NULL AND from_email = ?))
                 ORDER BY received_at DESC, id DESC LIMIT ?`)
@@ -63,9 +79,9 @@ export async function getContactTimeline(env: Env, productId: string, contactId:
     contact: {
       id: person.external_id, mailroom_id: person.id, email: person.email, locale: person.locale,
       created_at: person.created_at, updated_at: person.updated_at,
-      ...(dashboard && { attributes: parseJson<Record<string, unknown>>(person.attributes, {}) }),
+      ...(audience !== 'api' && { attributes: parseJson<Record<string, unknown>>(person.attributes, {}) }),
     },
-    activity: [...messages.results, ...inbound.results, ...events.results, ...sequences.results].sort((a, b) => b.at - a.at),
+    activity: [...messages.results, ...(inbound?.results ?? []), ...events.results, ...sequences.results].sort((a, b) => b.at - a.at),
     preferences: {
       unsubscribed_all: !!person.unsubscribed_all,
       topics: topics.results.map((topic) => ({ ...topic, subscribed: !!topic.subscribed })),

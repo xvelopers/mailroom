@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { migrate } from './test-migrations.mjs';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -14,11 +15,7 @@ const originalFetch = globalThis.fetch;
 try {
   const { DB } = platform.env;
   const sql = (query, ...values) => DB.prepare(query).bind(...values);
-  for (const migration of (await readdir('migrations')).sort()) {
-    const source = await readFile(path.join('migrations', migration), 'utf8');
-    const statements = source.replace(/--.*$/gm, '').split(';').map((s) => s.trim()).filter(Boolean);
-    await DB.batch(statements.map((s) => DB.prepare(s)));
-  }
+  await migrate(DB);
   const outfile = path.join(dir, 'api.mjs');
   await build({
     stdin: { contents: `
@@ -41,7 +38,7 @@ try {
   }
   async function request(route, body, key, token = 'one', method = 'POST') {
     const work = [];
-    const headers = { 'content-type': 'application/json', authorization: 'Bearer ' + token, 'X-Mailroom-Product': 'one' };
+    const headers = { 'content-type': 'application/json', authorization: 'Bearer ' + token, 'X-Mailroom-Product': token === 'two' ? 'two' : 'one' };
     if (key !== undefined) headers['Idempotency-Key'] = key;
     const res = await api.fetch(new Request(env.APP_URL + route, {
       method, headers, body: JSON.stringify(body),

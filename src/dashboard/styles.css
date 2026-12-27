@@ -291,3 +291,5 @@
 @container detail (width >= 52rem) {
   .detail-sidebar-jump { display: none; }
 }
+/** Keep the HTML editor as a working fallback before the block editor loads. */
+[data-email-builder]:has([data-visual-editor]) + *:has(#field-html) { display: none; }

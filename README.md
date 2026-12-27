@@ -2,12 +2,15 @@
 
 Mailroom is a self-hosted email dashboard and API for teams running multiple apps. It runs on Cloudflare Workers with D1 and R2, sends through Amazon SES, and receives replies through Cloudflare Email Routing.
 
-[Run locally](#run-locally) · [Self-host on Cloudflare](#deploy-your-own-instance) · [REST API](docs/api.md) · [MCP](docs/mcp.md)
+[Run locally](#run-locally) · [Self-host on Cloudflare](#deploy-your-own-instance) · [REST API](docs/api.md) · [TypeScript SDK](docs/sdk.md) · [MCP](docs/mcp.md)
 
 Each project has its own API keys, contacts, templates, domains and inbox. Authentication emails use `auth.<domain>`. Updates use `updates.<domain>` and include unsubscribe controls.
 
 - Send sign-in codes and password resets immediately. Trigger onboarding or follow-up emails from events.
-- Edit localized templates, preview variants and reorder a sequence while contacts are enrolled.
+- Build localized templates visually or in HTML. Add [branches, event waits and conversion goals](docs/automation.md) to sequences.
+- [Import contacts, save segments and schedule campaigns](docs/campaigns.md). Review recipients, compare A/B variants and measure conversions.
+- [Compose and triage inbox mail](docs/inbox-tools.md) with attachments, assignments, shared notes, drafts, saved replies and optional AI assistance.
+- [Manage project roles and integrations](docs/platform.md), including optional tracking, signed webhooks, Resend, Stripe events, signup forms and website chat.
 - Manage topic preferences and handle delivery reports, bounces and complaints from SES through SNS.
 - Verify sending domains, connect Cloudflare zones and reply to incoming messages in their original threads.
 - [Forward messages and receive browser notifications](docs/deployment.md#inbox-notifications-and-forwarding). Choose recipients for each mailbox or forward a single message after previewing it.
@@ -36,12 +39,13 @@ npm run dev
 2. Look for **Magic link for admin@example.test** in the terminal running `npm run dev`. Local sign-in prints the link there. No email is sent.
 3. Open the link within 15 minutes and select **Continue to Mailroom**.
 4. With the demo data, you'll see three projects. Open **Fieldwork → Templates → Welcome email**. The **Live preview** should show “Welcome to Fieldwork.”
+5. In **Fieldwork → Sequences → Getting started**, inspect the two paths after a one-day event wait. The example is paused. Try a segment with the attribute `plan` equal to `trial` to see two matching demo contacts.
 
 Next time, run `npm run dev`. Wrangler keeps the local database and files under `.wrangler/`. After pulling new migrations, run `npm run db:migrate:local` before restarting.
 
 ### Local troubleshooting
 
-`npm run setup:local` creates a private, Git-ignored `.dev.vars` with generated secrets. It preserves existing values. Compare an older file with [`.dev.vars.example`](.dev.vars.example) and restart the server after editing it.
+`npm run setup:local` creates a private, Git-ignored `.dev.vars` with generated secrets. It preserves existing values. Check the [local settings](scripts/setup-local.mjs) when updating an older file and restart the server after editing it. Cloudflare uses `.dev.vars.example` for production secret prompts.
 
 | Problem | What to check |
 | --- | --- |
@@ -49,9 +53,13 @@ Next time, run `npm run dev`. Wrangler keeps the local database and files under 
 | Port 8787 is busy | Set `APP_URL=http://localhost:8791` in `.dev.vars`, run `npm run dev -- --port 8791` and open [localhost:8791](http://localhost:8791). |
 | Missing database tables | Run `npm run db:migrate:local` from the repository root. |
 | HTTP 503 at startup | Check that `APP_SECRET` is set to a generated secret. Example values are rejected. |
-| Preview works but sending fails | Sending real email, including test messages, requires Amazon SES and a verified sender. |
+| Preview works but sending fails | Dashboard test sends use live delivery. Verify the provider and sender first. A test API key simulates delivery locally. |
 
 ## Deploy your own instance
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xvelopers/mailroom)
+
+For a fresh `workers.dev` installation, read the [button setup instructions](docs/deploy-button.md) first. The button requires a verified SES sender, Worker secrets, storage and an explicit production build command. The CLI steps below support custom domains and upgrades.
 
 Follow the [deployment guide](docs/deployment.md) for the commands and required permissions. You can deploy directly from a fresh checkout after `npm ci`.
 
@@ -65,12 +73,15 @@ Keep credentials out of `.env.deploy`. Never commit `.dev.vars`, `.env.deploy` o
 
 ## Connect your app or coding agent
 
-Open **Project settings → API keys → Create key**. Copy the key when it appears and store it privately as `MAILROOM_API_KEY`. Use a separate key for each integration.
+Open **Project settings → API keys**. Start with **Test** and select **Create key**. Copy the key when it appears and store it privately as `MAILROOM_API_KEY`. Give each integration a separate [key with the permissions it needs](docs/api.md#authentication).
 
-- **[REST API](docs/api.md)** — Set `MAILROOM_URL` to your installation's origin on the server. Call `GET /v1/checklist` to see what the project still needs.
-- **[MCP](docs/mcp.md)** — Expand **Connect a coding agent (MCP)** and copy your Worker's `/mcp` URL. Call `get_status` to verify the project. [Registry publication](docs/mcp.md#publish-a-self-hosted-server) is optional.
+- **[REST API](docs/api.md)** — Set `MAILROOM_URL` to your installation's origin on the server. Verify the project and key permissions with `GET /v1/whoami`.
+- **[TypeScript SDK](docs/sdk.md)** — Copy the [client](sdk/index.ts) into your server project and set the expected project slug.
+- **[MCP](docs/mcp.md)** — Expand **Connect a coding agent (MCP)** and copy your Worker's `/mcp` URL. Call `verify_project` with the expected slug. [Registry publication](docs/mcp.md#publish-a-self-hosted-server) is optional.
 
 ## Development and upgrades
+
+Existing installations need migrations 0015 through 0018 before deploying this version. Existing project keys retain their permissions. Tracking, chat, signup forms, external webhooks, Stripe and AI assistance start disabled.
 
 | Task | Command |
 | --- | --- |

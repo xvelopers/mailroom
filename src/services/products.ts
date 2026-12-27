@@ -391,20 +391,23 @@ export async function refreshPendingIdentities(env: Env) {
 
 // ---------- API keys ----------
 
-export async function createApiKey(env: Env, productId: string | null, name: string) {
-  const secret = `mr_${productId ? 'live' : 'admin'}_${randomString(32)}`;
+export type KeyScope = 'full' | 'send' | 'read' | 'test';
+
+export async function createApiKey(env: Env, productId: string | null, name: string, scope: KeyScope = 'full') {
+  if (!['full','send','read','test'].includes(scope) || (!productId && scope !== 'full')) throw new HttpError(400,'Invalid key scope');
+  const secret = `mr_${!productId ? 'admin' : scope === 'test' ? 'test' : 'live'}_${randomString(32)}`;
   const id = newId('key');
-  await env.DB.prepare('INSERT INTO api_keys (id, product_id, name, prefix, key_hash, created_at) VALUES (?,?,?,?,?,?)')
-    .bind(id, productId, name || 'API key', secret.slice(0, 14), await sha256(secret), now())
+  await env.DB.prepare('INSERT INTO api_keys (id, product_id, name, prefix, key_hash, created_at, scope) VALUES (?,?,?,?,?,?,?)')
+    .bind(id, productId, name || 'API key', secret.slice(0, 14), await sha256(secret), now(), scope)
     .run();
-  return { id, key: secret };
+  return { id, key: secret, scope };
 }
 
 export async function listApiKeys(env: Env, productId: string | null) {
   const q = productId
-    ? env.DB.prepare('SELECT id, name, prefix, created_at, last_used_at, revoked_at FROM api_keys WHERE product_id = ? ORDER BY created_at DESC').bind(productId)
-    : env.DB.prepare('SELECT id, name, prefix, created_at, last_used_at, revoked_at FROM api_keys WHERE product_id IS NULL ORDER BY created_at DESC');
-  return (await q.all<{ id: string; name: string; prefix: string; created_at: number; last_used_at: number | null; revoked_at: number | null }>()).results;
+    ? env.DB.prepare('SELECT id, name, scope, prefix, created_at, last_used_at, revoked_at FROM api_keys WHERE product_id = ? ORDER BY created_at DESC').bind(productId)
+    : env.DB.prepare('SELECT id, name, scope, prefix, created_at, last_used_at, revoked_at FROM api_keys WHERE product_id IS NULL ORDER BY created_at DESC');
+  return (await q.all<{ id: string; name: string; scope: KeyScope; prefix: string; created_at: number; last_used_at: number | null; revoked_at: number | null }>()).results;
 }
 
 export const revokeApiKey = (env: Env, id: string) => env.DB.prepare('UPDATE api_keys SET revoked_at = ? WHERE id = ?').bind(now(), id).run();

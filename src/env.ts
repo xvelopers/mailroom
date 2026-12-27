@@ -1,4 +1,8 @@
 export interface Env {
+  AI?: Ai;
+  RESEND_API_KEY?: string;
+  /** Per project secrets for billing and outbound notifications. */
+  MAILROOM_INTEGRATIONS?: string;
   DB: D1Database;
   ASSETS: Fetcher;
   BRAND_ASSETS: R2Bucket;
@@ -99,6 +103,7 @@ export interface Contact {
   locale: string | null;
   attributes: string;
   unsubscribed_all: number;
+  explicit_topics_only?: number;
 }
 
 export interface Sequence {
@@ -109,6 +114,7 @@ export interface Sequence {
   description: string | null;
   trigger_event: string;
   exit_events: string;
+  goal_event?: string | null;
   status: 'active' | 'paused';
   allow_reenroll: number;
   entry: 'once' | 'every_time';
@@ -124,6 +130,11 @@ export interface SequenceStep {
   delay_minutes: number;
   template_key: string;
   variant_from: string | null;
+  parent_step_id?: string | null;
+  branch?: 'then' | 'else' | null;
+  condition?: string | null;
+  wait_event?: string | null;
+  timeout_minutes?: number | null;
 }
 
 export interface Enrollment {
@@ -139,6 +150,11 @@ export interface Enrollment {
   data: string;
   exit_reason: string | null;
   attempts: number;
+  progress?: string;
+  advanced_at?: number | null;
+  waiting_event?: string | null;
+  event_cursor?: number;
+  lease_until?: number | null;
 }
 
 export interface EventType {
