@@ -3,7 +3,7 @@ import { Input } from './ui/input';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { Archive, AtSign, Circle, CircleCheck, Braces, Eye, History, Inbox as InboxIcon, Mail, MessagesSquare, Paperclip, Search, ShieldAlert, SlidersHorizontal, Tag, Users, Workflow, Zap } from 'lucide-react';
+import { Archive, AtSign, Forward, Reply, Circle, CircleCheck, Braces, Eye, History, Inbox as InboxIcon, Mail, MessagesSquare, Paperclip, Search, ShieldAlert, SlidersHorizontal, Tag, Users, Workflow, Zap } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import type { Env, Product, Stream } from '../env';
@@ -76,14 +76,15 @@ import {
   finishCloudflareOAuth, saveCloudflareZone, startCloudflareOAuth,
 } from '../services/projectCloudflare';
 import { CloudflareSettings } from './cloudflare-settings';
-import { AuthChecks, formatBytes, InboxTable, InboxTabs, inboxPath, messagePath, ReplyComposer, ReplyEntry } from './inbox-views';
+import { AuthChecks, formatBytes, type MailView, SenderAvatar, mailLink, mailQuery, inboxPath, messagePath, ReplyComposer, ReplyEntry } from './inbox-views';
 import { prepareReply, sendInboxReply, threadReplies } from '../services/inboxReplies';
 import { prepareForward, sendInboxForward } from '../services/inboxManualForward';
 import { ForwardComposer } from './inbox-forward';
 import { changePush, pushPublicKey, type PushSession } from '../services/inboxPush';
 import { addForward, listForwards, removeForward } from '../services/inboxForwarding';
 import { BrowserAlerts, ForwardingSettings } from './inbox-delivery';
-import type { InboxStatus } from '../env';
+import { MailWorkspace, ReadingTools } from './mail-workspace';
+import type { InboundMessage, InboxStatus } from '../env';
 
 /**
  * Secrets shown once (new API keys, signing secrets) ride to the next page in a short-lived,
@@ -1970,23 +1971,37 @@ function MailboxesBlock({ p, mailboxes, counts }: {
   );
 }
 
-dash.get('/p/:slug/inbox', async (c) => {
-  // The open Inbox page asks this once a minute and redraws only when the answer changes.
-  if (c.req.query('stamp') === '1') {
-    const product = await requireProduct(c.env, c.req.param('slug'));
-    return c.json({ stamp: await inboxStamp(c.env, product.id) });
-  }
-  const p = await requirePageProject(c, c.req.param('slug'));
-  const status = inboxStatus(c.req.query('status'));
-  const mailbox = (c.req.query('mailbox') || '').trim().toLowerCase() || undefined;
-  const q = (c.req.query('q') || '').trim() || undefined;
-  const [domain, mailboxes, counts, rows, connection, stamp] = await Promise.all([
+function mailFilters(c: C) {
+  return {
+    mailbox: c.req.query('mailbox')?.trim().toLowerCase() || undefined,
+    q: c.req.query('q')?.trim() || undefined,
+    unread: c.req.query('unread') === '1' ? '1' : undefined,
+  };
+}
+
+async function mailboxView(c: C, p: Product, selected?: InboundMessage) {
+  const status = selected?.status ?? inboxStatus(c.req.query('status'));
+  const { mailbox, q, unread } = mailFilters(c);
+  const [domain, mailboxes, counts, rows, stamp] = await Promise.all([
     getInboxDomain(c.env, p.id),
     listMailboxes(c.env, p.id),
     inboxCounts(c.env, p.id),
-    listInbox(c.env, p.id, { status, mailbox, q }),
-    cloudflareStatus(c.env, p),
-    inboxStamp(c.env, p.id),
+    listInbox(c.env, p.id, { status, mailbox, q, unread: !!unread, selected: selected?.id }),
+    selected ? undefined : inboxStamp(c.env, p.id),
+  ]);
+  const addresses = [...new Set([...mailboxes.map(m => m.local_part), ...counts.mailboxes.map(m => m.mailbox)])];
+  const empty = q || mailbox ? 'No messages match these filters.' : unread ? 'You’re all caught up.'
+    : status !== 'inbox' ? 'This folder is empty.' : !domain ? 'Open Inbox settings to start receiving mail.'
+    : mailboxes.length ? `Send a test email to ${mailboxes[0].local_part}@${p.domain}.` : 'Add an address in Inbox settings to receive mail.';
+  const view: MailView = {
+    slug: p.slug, domain: p.domain, status, mailbox, q, unread, addresses, counts, rows, selected: selected?.id, empty,
+  };
+  return { view, enabled: !!domain, restricted: !!c.get('productId'), stamp };
+}
+
+async function inboxSettings(c: C, p: Product) {
+  const [domain, mailboxes, counts, connection] = await Promise.all([
+    getInboxDomain(c.env, p.id), listMailboxes(c.env, p.id), inboxCounts(c.env, p.id), cloudflareStatus(c.env, p),
   ]);
   const local = c.req.query('setup_address') || mailboxes[0]?.local_part || '';
   let review = null;
@@ -1994,65 +2009,35 @@ dash.get('/p/:slug/inbox', async (c) => {
     try {
       review = await reviewInboxActivation(c.env, p, local);
     } catch (error) {
-      return go(c, projectPath(p.slug, 'inbox'), { err: cloudflareError(error) });
+      return go(c, inboxPath(p.slug, { view: 'setup' }), { err: cloudflareError(error) });
     }
   }
-  const empty = q || mailbox ? 'No messages match.' : status === 'inbox'
-    ? (!domain ? 'Turn on the inbox to start receiving mail.'
-      : mailboxes.length ? `Nothing yet. Send a test email to ${mailboxes[0].local_part}@${p.domain}.` : 'Add an address to start receiving mail.')
-    : `Nothing in ${status}.`;
   return DetailPage(c, productNav(p, 'inbox'), {
-    title: 'Inbox',
-    metadata: (
-      <>
-        {counts.inbox.unread > 0 ? <Badge variant="brand">{counts.inbox.unread} unread</Badge> : <Badge>{counts.inbox.total} in inbox</Badge>}
-        <span>Mail to the addresses you created at {p.domain}.</span>
-      </>
+    title: 'Inbox settings',
+    back: { href: inboxPath(p.slug), label: 'Inbox' },
+    metadata: <span>{p.domain}</span>,
+    actions: domain && (
+      <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href={inboxPath(p.slug) + '/delivery'}>
+        <SlidersHorizontal /> {c.get('productId') ? 'Notifications' : 'Notifications & forwarding'}
+      </a>
     ),
-    actions: domain ? (
-      <div className="flex flex-wrap items-center gap-2">
-        <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href={inboxPath(p.slug) + '/delivery'}>
-          <SlidersHorizontal /> {c.get('productId') ? 'Notifications' : 'Notifications & forwarding'}
-        </a>
-        <DetailJumpLink href="#mailboxes">Addresses</DetailJumpLink>
-      </div>
-    ) : <DetailJumpLink href="#inbox-setup">Turn on</DetailJumpLink>,
-    sidebarLabel: 'Inbox settings and filters',
-    sidebar: (
-      <>
-        {domain && <MailboxesBlock p={p} mailboxes={mailboxes} counts={counts.mailboxes} />}
-        <InboxSetup p={p} domain={domain} connected={connection?.status === 'connected'} review={review} local={local} />
-        <DetailBlock title="Filter" icon={Search}>
-          <form method="get" action={projectPath(p.slug, 'inbox')} className="space-y-3">
-            {status !== 'inbox' && <input type="hidden" name="status" value={status} />}
-            <Field>
-              <FieldLabel htmlFor="inbox-q">From or subject</FieldLabel>
-              <Input id="inbox-q" name="q" type="search" defaultValue={q} />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="inbox-mailbox">Address</FieldLabel>
-              <NativeSelect id="inbox-mailbox" name="mailbox" defaultValue={mailbox ?? ''}>
-                <option value="">All addresses</option>
-                {[...new Set([...mailboxes.map((m) => m.local_part), ...counts.mailboxes.map((m) => m.mailbox)])].map((local) => (
-                  <option key={local} value={local}>{local}@{p.domain}</option>
-                ))}
-              </NativeSelect>
-            </Field>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="submit">Filter</Button>
-              {(q || mailbox) && <a className={buttonVariants({ variant: 'outline' })} href={inboxPath(p.slug, { status: status === 'inbox' ? undefined : status })}>Clear</a>}
-            </div>
-          </form>
-        </DetailBlock>
-      </>
-    ),
-    children: (
-      <div data-inbox-live={`${projectPath(p.slug, 'inbox')}?stamp=1`} data-stamp={stamp}>
-        <InboxTabs slug={p.slug} status={status} mailbox={mailbox} counts={counts} />
-        <InboxTable rows={rows} slug={p.slug} empty={empty} />
-      </div>
-    ),
+    children: <InboxSetup p={p} domain={domain} connected={connection?.status === 'connected'} review={review} local={local} />,
+    sidebar: domain && <MailboxesBlock p={p} mailboxes={mailboxes} counts={counts.mailboxes} />,
+    sidebarLabel: 'Receiving addresses',
   });
+}
+
+dash.get('/p/:slug/inbox', async (c) => {
+  if (c.req.query('stamp') === '1') {
+    const product = await requireProduct(c.env, c.req.param('slug'));
+    return c.json({ stamp: await inboxStamp(c.env, product.id) });
+  }
+  const p = await requirePageProject(c, c.req.param('slug'));
+  if (c.req.query('view') === 'setup' || c.req.query('review_mx') === '1') return inboxSettings(c, p);
+  const workspace = await mailboxView(c, p);
+  return Page(c, `Inbox · ${p.name}`, productNav(p, 'inbox'), (
+    <MailWorkspace {...workspace} notice={<Flash {...flash(c)} />} />
+  ), { detail: true });
 });
 
 dash.get('/p/:slug/inbox/delivery', async (c) => {
@@ -2130,7 +2115,7 @@ dash.post('/p/:slug/inbox/enable', async (c) => {
 dash.post('/p/:slug/inbox/mailboxes', async (c) => {
   const p = await requireProduct(c.env, c.req.param('slug'));
   const f = await form(c);
-  return act(c, projectPath(p.slug, 'inbox'), async () => {
+  return act(c, inboxPath(p.slug, { view: 'setup' }), async () => {
     const box = await addMailbox(c.env, p, { local_part: str(f.local_part), display_name: str(f.display_name) });
     return `Added ${box.local_part}@${p.domain}`;
   });
@@ -2138,7 +2123,7 @@ dash.post('/p/:slug/inbox/mailboxes', async (c) => {
 
 dash.post('/p/:slug/inbox/mailboxes/:local/delete', async (c) => {
   const p = await requireProduct(c.env, c.req.param('slug'));
-  return act(c, projectPath(p.slug, 'inbox'), async () => {
+  return act(c, inboxPath(p.slug, { view: 'setup' }), async () => {
     await removeMailbox(c.env, p.id, c.req.param('local'));
     return `Removed ${c.req.param('local')}@${p.domain}. New mail to it bounces.`;
   });
@@ -2146,7 +2131,7 @@ dash.post('/p/:slug/inbox/mailboxes/:local/delete', async (c) => {
 
 dash.post('/p/:slug/inbox/refresh', async (c) => {
   const p = await requireProduct(c.env, c.req.param('slug'));
-  const back = projectPath(p.slug, 'inbox');
+  const back = inboxPath(p.slug, { view: 'setup' });
   try {
     const existing = await getInboxDomain(c.env, p.id);
     const f = await form(c);
@@ -2155,7 +2140,7 @@ dash.post('/p/:slug/inbox/refresh', async (c) => {
     const d = inboxReady(existing) && !f.mx_confirmation ? await refreshInbox(c.env, p) : await enableInbox(c.env, p, local, str(f.mx_confirmation));
     return go(c, back, { ok: inboxReady(d) ? 'Inbox is receiving mail' : `Cloudflare reports "${d.routing_status ?? 'unknown'}"` });
   } catch (error) {
-    if (error instanceof HttpError && error.code === 'cf_inbox_review') return go(c, `${back}?review_mx=1`, { err: error.message });
+    if (error instanceof HttpError && error.code === 'cf_inbox_review') return go(c, `${back}&review_mx=1`, { err: error.message });
     return go(c, back, { err: cloudflareError(error) });
   }
 });
@@ -2171,9 +2156,10 @@ dash.get('/p/:slug/inbox/:id', async (c) => {
     threadReplies(c.env, m),
     markRead(c.env, m),
   ]);
-  const [target, forward] = await Promise.all([
+  const [target, forward, workspace] = await Promise.all([
     prepareReply(c.env, p, m, email, c.get('sessionHash')),
     prepareForward(c.env, p, m, email, c.get('sessionHash')),
+    mailboxView(c, p, m),
   ]);
   const conversation = [
     ...thread.map((incoming) => ({ time: incoming.received_at, incoming })),
@@ -2181,82 +2167,93 @@ dash.get('/p/:slug/inbox/:id', async (c) => {
   ].sort((a, b) => a.time - b.time);
   const attachments = listedAttachments(email);
   const self = messagePath(p.slug, m.id);
-  const back = inboxPath(p.slug, { status: m.status === 'inbox' ? undefined : m.status });
+  const suffix = mailQuery(mailFilters(c));
   const move = (status: InboxStatus, label: string, Icon: typeof Archive) => (
-    <form method="post" action={`${self}/status`} className="inline">
+    <form method="post" action={`${self}/status${suffix}`} className="inline-flex">
       <input type="hidden" name="status" value={status} />
-      <Button type="submit" variant="outline" size="sm"><Icon /> {label}</Button>
+      <Button type="submit" variant="ghost" size="sm" title={label} aria-label={label}>
+        <Icon /><span>{label}</span>
+      </Button>
     </form>
   );
   const cc = (email.cc ?? []).flatMap((a) => ('address' in a && a.address ? [a.address] : []));
-  return DetailPage(c, productNav(p, 'inbox'), {
-    title: m.subject || '(no subject)',
-    back: { href: back, label: 'Inbox' },
-    actions: (
-      <div className="flex flex-wrap gap-2">
-        {'token' in target && <a className={buttonVariants({ size: 'sm' })} href="#reply">Reply</a>}
-        {forward && <a className={buttonVariants({ size: 'sm', variant: 'outline' })} href="#forward">Forward</a>}
+  const subject = m.subject || '(no subject)';
+  const { view } = workspace;
+  return Page(c, `${subject} · ${p.name}`, productNav(p, 'inbox'), (
+    <MailWorkspace {...workspace} notice={<Flash {...flash(c)} />}>
+      <ReadingTools view={view}>
+        {'token' in target && <a className={buttonVariants({ size: 'sm', variant: 'ghost' })} href="#reply" title="Reply" aria-label="Reply">
+          <Reply /><span>Reply</span>
+        </a>}
+        {forward && <a className={buttonVariants({ size: 'sm', variant: 'ghost' })} href="#forward" title="Forward" aria-label="Forward">
+          <Forward /><span>Forward</span>
+        </a>}
         {m.status !== 'inbox' && move('inbox', 'Move to inbox', InboxIcon)}
         {m.status === 'inbox' && move('archived', 'Archive', Archive)}
         {m.status !== 'spam' && move('spam', 'Spam', ShieldAlert)}
-      </div>
-    ),
-    metadata: (
-      <>
-        <span><strong>{m.from_name || m.from_email}</strong>{m.from_name && <span className="text-muted-foreground"> &lt;{m.from_email}&gt;</span>}</span>
-        <span className="text-muted-foreground">to {m.to_address}{cc.length > 0 && `, cc ${cc.join(', ')}`}</span>
-      </>
-    ),
-    updated: <span title={new Date(m.received_at).toISOString()}>{new Date(m.received_at).toUTCString()}</span>,
-    sidebarLabel: 'Message details',
-    sidebar: (
-      <>
-        <DetailBlock title="Sender" icon={Users}>
-          {contact ? (
-            <div className="text-xs leading-relaxed space-y-1">
-              <div>A {p.name} contact{contact.external_id && <> · user <code>{contact.external_id}</code></>}</div>
-              <a className={inlineLink} href={`${projectPath(p.slug, 'contacts')}/${encodeURIComponent(contact.id)}`}>Open contact</a>
-              {' · '}
-              <a className={inlineLink} href={`${projectPath(p.slug, 'messages')}?to=${encodeURIComponent(m.from_email)}`}>Emails sent to them</a>
+      </ReadingTools>
+      <article className="mail-message" aria-labelledby="message-subject">
+        <header className="space-y-4">
+          <h1 id="message-subject" className="page-heading wrap-anywhere" dir="auto">{subject}</h1>
+          <div className="flex items-start gap-3">
+            <SenderAvatar message={m} />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <strong className="font-semibold wrap-anywhere">{m.from_name || m.from_email}</strong>
+                <time dateTime={new Date(m.received_at).toISOString()} className="text-xs text-muted-foreground" title={new Date(m.received_at).toUTCString()}>
+                  {new Date(m.received_at).toUTCString().slice(5, 22)} UTC
+                </time>
+              </div>
+              {m.from_name && <p className="text-xs text-muted-foreground wrap-anywhere">{m.from_email}</p>}
+              <details className="mt-1 text-xs leading-relaxed">
+                <summary className="wrap-anywhere">To {m.to_address}{cc.length > 0 && `, cc ${cc.join(', ')}`}</summary>
+                <div className="mt-2 space-y-2 border-l pl-3">
+                  {contact ? (
+                    <div className="flex flex-wrap gap-x-3">
+                      <a className={inlineLink} href={`${projectPath(p.slug, 'contacts')}/${encodeURIComponent(contact.id)}`}>Open contact</a>
+                      <a className={inlineLink} href={`${projectPath(p.slug, 'messages')}?to=${encodeURIComponent(m.from_email)}`}>Emails sent to them</a>
+                      {contact.external_id && <code>{contact.external_id}</code>}
+                    </div>
+                  ) : <p className="text-muted-foreground">Not a {p.name} contact.</p>}
+                  <AuthChecks m={m} />
+                </div>
+              </details>
             </div>
-          ) : <p className="text-xs leading-relaxed text-muted-foreground">Not a {p.name} contact.</p>}
-          <AuthChecks m={m} />
-        </DetailBlock>
+          </div>
+        </header>
         {attachments.length > 0 && (
-          <DetailBlock title="Attachments" icon={Paperclip}>
-            <ul className="space-y-1.5 text-xs leading-relaxed">
-              {attachments.map((a, i) => (
-                <li key={i}>
-                  <a className={inlineLink} href={`${self}/attachments/${i}`} download={a.filename || `attachment-${i + 1}`}>{a.filename || `attachment-${i + 1}`}</a>
-                  <span className="text-muted-foreground"> · {formatBytes(typeof a.content === 'string' ? Math.floor((a.content.length * 3) / 4) : a.content.byteLength)}</span>
-                </li>
-              ))}
-            </ul>
-          </DetailBlock>
+          <ul aria-label="Attachments" className="flex flex-wrap gap-2">
+            {attachments.map((a, i) => (
+              <li key={i} className="min-w-0">
+                <a className="flex items-center gap-2 rounded-md border px-3 py-2 text-xs hover:bg-muted"
+                  href={`${self}/attachments/${i}`} download={a.filename || `attachment-${i + 1}`}>
+                  <Paperclip className="size-3.5 shrink-0" />
+                  <span className="truncate">{a.filename || `attachment-${i + 1}`}</span>
+                  <span className="shrink-0 text-muted-foreground">{formatBytes(typeof a.content === 'string' ? Math.floor((a.content.length * 3) / 4) : a.content.byteLength)}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
         )}
-      </>
-    ),
-    children: (
-      <>
-        <DetailBlock title="Message" icon={Mail}>
-          {!images && hasRemoteImages(email) && (
-            <p className="text-xs leading-relaxed text-muted-foreground">Remote images are blocked so the sender can't tell you opened this. <a className={inlineLink} href={`${self}?images=1`}>Show images</a></p>
-          )}
-          {email.html == null ? (
-            <div className="bg-background leading-relaxed whitespace-pre-wrap wrap-anywhere" dir="auto">
-              {email.text}
-            </div>
-          ) : (
-            <iframe
-              title="Message body"
-              data-mail-frame
-              sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-              referrerPolicy="no-referrer"
-              srcDoc={mailDocument(email, images)}
-              className="block min-h-64 w-full bg-white"
-            />
-          )}
-        </DetailBlock>
+        {!images && hasRemoteImages(email) && (
+          <p className="text-xs leading-relaxed text-muted-foreground">Remote images are blocked so the sender can't tell you opened this. <a className={inlineLink} href={self + mailQuery({ ...mailFilters(c), images: '1' })}>Show images</a></p>
+        )}
+        {email.html == null ? (
+          <div className="bg-background leading-relaxed whitespace-pre-wrap wrap-anywhere" dir="auto">
+            {email.text}
+          </div>
+        ) : (
+          <iframe
+            title="Message body"
+            data-mail-frame
+            sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+            referrerPolicy="no-referrer"
+            srcDoc={mailDocument(email, images)}
+            className="block min-h-64 w-full bg-white"
+          />
+        )}
+      </article>
+      <div className="detail-stack">
         {conversation.length > 1 && (
           <DetailBlock title={`Conversation (${conversation.length})`} icon={MessagesSquare}>
             <ol className="divide-y">
@@ -2268,7 +2265,7 @@ dash.get('/p/:slug/inbox/:id', async (c) => {
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <Mail aria-hidden="true" className="size-4 text-muted-foreground" />
                       {incoming.id === m.id ? <strong>{incoming.from_email}</strong> : (
-                        <a className={inlineLink} href={messagePath(p.slug, incoming.id)}>{incoming.from_email}</a>
+                        <a className={inlineLink} href={mailLink(view, incoming.id)}>{incoming.from_email}</a>
                       )}
                       <time title={new Date(entry.time).toUTCString()} className="ml-auto text-muted-foreground">{ago(entry.time)}</time>
                     </div>
@@ -2279,17 +2276,19 @@ dash.get('/p/:slug/inbox/:id', async (c) => {
             </ol>
           </DetailBlock>
         )}
-        <ReplyComposer action={`${self}/reply`} target={target} region={c.env.AWS_REGION} sender={m.from_email} />
-        {forward && <ForwardComposer action={`${self}/forward`} target={forward} />}
-      </>
-    ),
-  });
+      </div>
+      <div className="flex flex-wrap gap-2 px-(--page-gutter) py-4">
+        <ReplyComposer action={`${self}/reply${suffix}`} target={target} region={c.env.AWS_REGION} sender={m.from_email} />
+        {forward && <ForwardComposer action={`${self}/forward${suffix}`} target={forward} />}
+      </div>
+    </MailWorkspace>
+  ), { detail: true });
 });
 
 dash.post('/p/:slug/inbox/:id/forward', bodyLimit({ maxSize: 64 * 1024 }), async (c) => {
   const p = await requireProduct(c.env, c.req.param('slug'));
   const m = await requireInboundMessage(c.env, p.id, c.req.param('id'));
-  const back = messagePath(p.slug, m.id);
+  const back = messagePath(p.slug, m.id) + mailQuery(mailFilters(c));
   try {
     await sendInboxForward(c.env, p, m, c.get('sessionHash'), await form(c));
     return go(c, back, { ok: 'Forward accepted by Amazon SES.' });
@@ -2302,7 +2301,7 @@ dash.post('/p/:slug/inbox/:id/reply', bodyLimit({ maxSize: 256 * 1024 }), async 
   const p = await requireProduct(c.env, c.req.param('slug'));
   const m = await requireInboundMessage(c.env, p.id, c.req.param('id'));
   const fields = await form(c);
-  const back = messagePath(p.slug, m.id);
+  const back = messagePath(p.slug, m.id) + mailQuery(mailFilters(c));
   try {
     await sendInboxReply(c.env, p, m, c.get('sessionHash'), str(fields.reply_token), str(fields.body));
     return go(c, back, { ok: 'Reply accepted by Amazon SES.' });
@@ -2318,8 +2317,8 @@ dash.post('/p/:slug/inbox/:id/status', async (c) => {
   await setInboxStatus(c.env, m, status);
   // Archiving or flagging spam is done with the message: go back to where it was.
   return status === 'inbox'
-    ? go(c, messagePath(p.slug, m.id), { ok: 'Moved to inbox' })
-    : go(c, inboxPath(p.slug, { status: m.status === 'inbox' ? undefined : m.status }), { ok: status === 'spam' ? 'Marked as spam' : 'Archived' });
+    ? go(c, messagePath(p.slug, m.id) + mailQuery(mailFilters(c)), { ok: 'Moved to inbox' })
+    : go(c, mailLink({ slug: p.slug, status: m.status, ...mailFilters(c) }), { ok: status === 'spam' ? 'Marked as spam' : 'Archived' });
 });
 
 dash.get('/p/:slug/inbox/:id/attachments/:n', async (c) => {

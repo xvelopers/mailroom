@@ -146,7 +146,7 @@ For zones in the deployment account you can instead set a scoped `CLOUDFLARE_API
 
 To reply, verify the mailbox or its root domain in the same SES region as the Worker. A sending identity for `auth.example.com` or `updates.example.com` alone does not cover `support@example.com`. Review the recipient in the composer. Replies are plain text and go to the original message's single Reply-To address or sender. Mailroom keeps a private copy in the thread. If SES does not confirm acceptance, check delivery before sending another copy.
 
-In **Inbox**, enter the first address and turn on the inbox. Mailroom verifies the saved account and exact zone before any DNS writes. When another provider's MX records exist, review the records and confirm the switch. When the first address already has a Cloudflare rule, review and confirm the routing change for that address.
+Open **Inbox → Inbox settings**, enter the first address and turn on the inbox. Mailroom verifies the saved account and exact zone before any DNS writes. When another provider's MX records exist, review the records and confirm the switch. When the first address already has a Cloudflare rule, review and confirm the routing change for that address.
 
 Mailroom's primary Worker handles mail from zones in its own Cloudflare account (`INBOX_ACCOUNT_ID`). For another account, deploy a relay after saving the project's zone. Replace `example-app` with the project slug. The following command uses the current Wrangler authentication for Mailroom's D1 database. If that authentication cannot deploy to the zone's account, set `MAILROOM_RELAY_DEPLOY_TOKEN` to a separate Workers Scripts Write credential scoped to the destination account for this command.
 
@@ -154,7 +154,7 @@ Mailroom's primary Worker handles mail from zones in its own Cloudflare account 
 node scripts/deploy-inbox-relay.mjs example-app
 ```
 
-The relay streams the original mail into Mailroom over HTTPS with a project-specific secret. Mailroom accepts created addresses, including their plus tags. The relay deployment itself makes no routing or DNS changes. Open Inbox after deployment to activate and verify the rules.
+The relay streams the original mail into Mailroom over HTTPS with a project-specific secret. Mailroom accepts created addresses, including their plus tags. The relay deployment itself makes no routing or DNS changes. Open **Inbox → Inbox settings** after deployment to activate and verify the rules.
 
 - Raw messages go to the private R2 bucket configured as `INBOX_BUCKET`. Never attach a public domain to it.
 - Locally, deliver a test message with `curl -X POST 'http://localhost:8787/cdn-cgi/local/email?from=a@example.com&to=hello%40yourdomain' --data-binary @message.eml`.

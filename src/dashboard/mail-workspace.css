@@ -1,0 +1,65 @@
+/* Size the panes against the available workspace, including when the sidebar collapses. */
+@layer components {
+  .mail-workspace {
+    --folder-width: clamp(11.5rem, 16cqw, 14rem);
+    --list-width: clamp(20rem, 30cqw, 26rem);
+    @apply flex w-full min-w-0 flex-col overflow-hidden;
+    height: calc(100dvh - 3.5rem);
+  }
+  .mail-toolbar {
+    @apply flex min-h-15 shrink-0 items-center gap-3 border-b px-4 py-2.5;
+  }
+  .mail-domain { display: flex; width: calc(var(--folder-width) - 1rem); }
+  .mail-search { @apply flex min-w-0 max-w-lg flex-1 items-center gap-2; }
+  .mail-filters { @apply hidden; }
+  .mail-workspace > [data-slot="alert"] {
+    @apply m-0 max-h-32 shrink-0 overflow-auto rounded-none border-x-0 border-t-0;
+  }
+  .mail-columns {
+    @apply grid min-h-0 flex-1 grid-rows-1;
+    grid-template-columns: var(--folder-width) var(--list-width) minmax(0, 1fr);
+  }
+  .mail-folders, .mail-list { @apply min-h-0 min-w-0 border-r; }
+  .mail-list { @apply overflow-hidden; }
+  .mail-reader {
+    @apply min-h-0 min-w-0 overflow-y-auto overscroll-contain;
+    container: reader / inline-size;
+    scroll-padding-top: 4rem;
+  }
+  .mail-reading-tools { @apply sticky top-0 z-10; }
+  .mail-message {
+    @apply min-w-0 space-y-6 border-b py-6;
+    padding-inline: var(--page-gutter);
+  }
+}
+
+@container reader (width < 33rem) {
+  .mail-reading-tools :is(a, button) > span { display: none; }
+  .mail-reading-tools :is(a, button) { width: 2.25rem; height: 2.25rem; padding-inline: 0.375rem; }
+  .mail-reading-tools { padding-inline: 0.5rem; gap: 0.125rem; }
+}
+
+@container detail (width < 66rem) {
+  .mail-columns { grid-template-columns: clamp(18rem, 37cqw, 22rem) minmax(0, 1fr); }
+  .mail-folders, .mail-domain, .mail-tools span { display: none; }
+  .mail-tools a { width: 2rem; padding: 0; }
+  .mail-search { max-width: none; }
+  .mail-filters {
+    @apply grid min-w-0 gap-2;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    width: min(45%, 22rem);
+  }
+  .mail-filters select { font-size: 0.8125rem; }
+}
+
+@container detail (width < 47rem) {
+  .mail-toolbar { flex-wrap: wrap; gap: 0.5rem; padding-inline: 0.75rem; }
+  .mail-search { display: contents; }
+  .mail-filters { order: 1; width: 100%; }
+  .mail-columns { grid-template-columns: minmax(0, 1fr); }
+  .mail-list { border-right: 0; }
+  .mail-workspace[data-reading] :is(.mail-list, .mail-toolbar),
+  .mail-workspace:not([data-reading]) .mail-reader { display: none; }
+  .mail-search input { font-size: 1rem; }
+  .mail-search input::placeholder { font-size: 0.8125rem; }
+}

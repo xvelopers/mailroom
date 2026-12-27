@@ -53,6 +53,9 @@ function DashboardRouteLoading() {
   const { pathname, search } = useLocation();
   const [, , , section, record] = pathname.split('/');
   const view = typeof search.view === 'string' ? search.view : 'overview';
+  if (section === 'inbox' && (record === 'delivery' || view === 'setup' || search.review_mx)) {
+    return <DashboardSkeleton section="settings" />;
+  }
   return <DashboardSkeleton section={section || view} record={Boolean(record)} />;
 }
 

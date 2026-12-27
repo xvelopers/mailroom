@@ -14,15 +14,45 @@ function observeStacking(group: HTMLDivElement, divider: HTMLDivElement, setStac
 
 /** Received mail renders in a sandboxed frame without scripts; grow it to its content so the page scrolls, not the frame. */
 function fitMailFrame(frame: HTMLIFrameElement, signal: AbortSignal) {
-  const fit = () => {
-    const doc = frame.contentDocument;
-    if (doc?.documentElement) frame.style.height = `${doc.documentElement.scrollHeight + 2}px`;
+  // Measuring the frame itself adds its previous height on every resize.
+  const observer = new ResizeObserver(() => {
+    const body = frame.contentDocument?.body;
+    if (body) frame.style.height = `${body.scrollHeight}px`;
+  });
+  const observeBody = () => {
+    observer.disconnect();
+    const body = frame.contentDocument?.body;
+    if (body) observer.observe(body);
   };
-  frame.addEventListener('load', fit, { signal });
-  if (frame.contentDocument?.readyState === 'complete') fit();
-  const observer = new ResizeObserver(fit);
-  observer.observe(frame);
+  frame.addEventListener('load', observeBody, { signal });
+  observeBody();
   signal.addEventListener('abort', () => observer.disconnect());
+}
+
+// Route changes replace the server-rendered list. Keep the last folder's position in this tab.
+let lastList: { url: string; top: number } | undefined;
+
+function bindMailList(element: HTMLElement, signal: AbortSignal) {
+  const url = element.querySelector<HTMLElement>('[data-list-url]')?.dataset.listUrl;
+  const list = element.querySelector<HTMLElement>('[data-message-list]');
+  if (!list || !url) return;
+  if (lastList?.url === url) list.scrollTop = lastList.top;
+  list.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
+  list.addEventListener('scroll', () => {
+    if (list.clientHeight) lastList = { url, top: list.scrollTop };
+  }, { signal });
+  list.addEventListener('keydown', (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    const row = event.target instanceof Element && event.target.closest('li');
+    if (!row) return;
+    event.preventDefault();
+    const sibling = event.key === 'ArrowUp' ? row.previousElementSibling : row.nextElementSibling;
+    sibling?.querySelector('a')?.focus();
+  }, { signal });
+  element.querySelector('.mail-filters')?.addEventListener('change', ({ target }) => {
+    if (target instanceof HTMLSelectElement) target.form?.requestSubmit();
+  }, { signal });
 }
 
 const INBOX_POLL_MS = 60_000;
@@ -64,6 +94,7 @@ export function mountDashboardPage(element: HTMLDivElement, refresh?: () => Prom
   queueMicrotask(() => {
     if (signal.aborted) return;
     bindPageEditors(element, signal);
+    bindMailList(element, signal);
     if (element.querySelector('[data-inbox-push]')) {
       signal.addEventListener('abort', mountInboxPush(element), { once: true });
     }

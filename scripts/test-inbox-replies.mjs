@@ -78,6 +78,22 @@ try {
     return redirect.searchParams;
   }
 
+  const inbox = '/p/one/inbox';
+  const filters = '?mailbox=help&q=needed&unread=1';
+  const list = await page(inbox + filters);
+  assert.ok(list.includes(`data-message-id="${incoming.id}"`));
+  assert.ok(list.includes(url + filters.replaceAll('&', '&amp;')));
+  assert.doesNotMatch(list, /name="reply_token"|name="forward_token"/);
+  assert.equal(await sql('SELECT read_at FROM inbound_messages WHERE id=?', incoming.id).first('read_at'), null);
+  assert.doesNotMatch(await page(inbox + '?mailbox=other'), /data-message-id=/);
+  assert.doesNotMatch(await page(inbox + '?q=unrelated'), /data-message-id=/);
+  const opened = await page(url + filters);
+  assert.ok(opened.includes(`data-reading="${incoming.id}"`));
+  assert.ok(opened.includes(`data-message-id="${incoming.id}"`), 'The opened message stays selected in Unread');
+  assert.ok(await sql('SELECT read_at FROM inbound_messages WHERE id=?', incoming.id).first('read_at'));
+  assert.doesNotMatch(await page(inbox + filters), /data-message-id=/);
+  assert.equal((await request(url, undefined, 'two')).status, 403);
+  assert.equal((await request('/p/two/inbox/' + incoming.id)).status, 404);
   const first = await token();
   env.AWS_ACCESS_KEY_ID = '';
   assert.match(await page(), /Configure Amazon SES credentials/);
@@ -110,6 +126,7 @@ try {
   assert.ok((await submit(first, 'Replay', followupPath)).has('err'));
   const other = await receive('two', 'other', ['In-Reply-To: <ses-1@us-east-1.amazonses.com>']);
   assert.equal(other.id, other.thread_id);
+  assert.ok(!(await page(url)).includes(other.id));
   assert.doesNotMatch(await page('/p/two/inbox/' + other.id), /Answer/);
 
   for (const [product, reason] of [['*', 'bounce'], ['one', 'manual'], ['one', 'complaint']]) {

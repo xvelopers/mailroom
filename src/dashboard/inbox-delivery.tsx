@@ -68,7 +68,7 @@ export function ForwardingSettings({ product, mailboxes, rules, ready }: {
         </ul>
       )}
       {!ready || !mailboxes.length ? (
-        <p className="text-sm text-muted-foreground"><a className="underline underline-offset-4" href={inboxPath(product.slug)}>Finish inbox setup</a> and add an address to start forwarding.</p>
+          <p className="text-sm text-muted-foreground"><a className="underline underline-offset-4" href={inboxPath(product.slug, { view: 'setup' })}>Finish inbox setup</a> and add an address to start forwarding.</p>
       ) : (
         <form action={base} method="post" className="grid gap-3 pt-1" data-confirm="Forward all new non-spam messages and attachments from this mailbox to the selected recipient?">
           <div className="detail-form-grid">

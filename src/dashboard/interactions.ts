@@ -10,9 +10,13 @@ export function bindPageInteractions() {
     if (target instanceof HTMLInputElement && target.hasAttribute('data-clean-domain')) target.value = cleanDomain(target.value);
   });
   document.addEventListener('click', async ({ target }) => {
-    if (target instanceof Element && target.closest('a[href="#forward"]')) {
-      const composer = document.querySelector<HTMLDetailsElement>('details#forward');
-      if (composer) composer.open = true;
+    const action = target instanceof Element && target.closest<HTMLAnchorElement>('a[href="#reply"], a[href="#forward"]');
+    if (action) {
+      const composer = document.querySelector<HTMLDetailsElement>('details' + action.hash);
+      if (composer) {
+        composer.open = true;
+        composer.querySelector<HTMLElement>('textarea:enabled, input[type="email"]:enabled')?.focus({ preventScroll: true });
+      }
     }
     const button = target instanceof Element ? target.closest<HTMLButtonElement>('[data-copy]') : null;
     if (!button?.dataset.copy) return;

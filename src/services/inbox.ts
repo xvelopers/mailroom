@@ -292,11 +292,18 @@ export interface InboxFilter {
   status: InboxStatus;
   mailbox?: string;
   q?: string;
+  unread?: boolean;
+  selected?: string;
 }
 
 export async function listInbox(env: Env, productId: string, filter: InboxFilter, limit = 100) {
   let sql = 'SELECT * FROM inbound_messages WHERE product_id = ? AND status = ?';
   const args: unknown[] = [productId, filter.status];
+  if (filter.unread) {
+    // Keep the open row in place until the reader leaves it.
+    sql += ' AND (read_at IS NULL OR id = ?)';
+    args.push(filter.selected ?? null);
+  }
   if (filter.mailbox) (sql += ' AND mailbox = ?'), args.push(filter.mailbox);
   if (filter.q) {
     sql += ' AND (from_email LIKE ? OR from_name LIKE ? OR subject LIKE ?)';
