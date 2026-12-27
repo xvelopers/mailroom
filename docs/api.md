@@ -1,9 +1,15 @@
 # Integrating an app
 
-Create a product API key in the Mailroom dashboard. Store the key as `MAILROOM_API_KEY` and the origin of your deployment as `MAILROOM_URL` in your app's server environment. Keep the key out of client code.
+Open **Project settings → API keys** in the Mailroom dashboard. Name the key and select **Create key**. Copy it now, as Mailroom only shows it once. In your app's server environment, set `MAILROOM_API_KEY` to the key and `MAILROOM_URL` to your installation's origin without a trailing slash. Keep the key out of client code.
+
+Check the connection without sending mail. In a shell with those variables set, run the command for your platform.
 
 ```bash
 curl -fsS "$MAILROOM_URL/v1/checklist" -H "Authorization: Bearer $MAILROOM_API_KEY"
+```
+
+```powershell
+Invoke-RestMethod -Uri "$env:MAILROOM_URL/v1/checklist" -Headers @{ Authorization = "Bearer $env:MAILROOM_API_KEY" }
 ```
 
 The checklist summarizes missing domains, templates, events and sequences. For the full integration guide, request `GET /v1/guide` with the same header. Each installation also serves a public introduction at `/llms.txt` and an authenticated MCP server at `/mcp`. The MCP tool `get_instructions` returns the guide.
@@ -20,8 +26,8 @@ bearer_token_env_var = "MAILROOM_API_KEY"
 
 Use the `/v1` path on your deployment. Send `Authorization: Bearer <key>` and `Content-Type: application/json` with JSON requests.
 
-- A **product key** (`mr_live_…`) acts on one product. Create it on the product page.
-- An **admin key** (`mr_admin_…`) can manage everything. Create it on the home page. For product endpoints, add `X-Mailroom-Product: <slug>`.
+- A **product key** (`mr_live_…`) acts on one project. Use a project key for your app.
+- An **admin key** (`mr_admin_…`) can manage every project. Create it in **Platform settings → Admin API keys**. For product endpoints, add `X-Mailroom-Product: <slug>`.
 
 API errors include an `error` object with a `code` and a `message`.
 
@@ -54,7 +60,7 @@ POST /v1/events
 ```
 
 The event starts active sequences whose `trigger_event` matches and stops active ones listing it in `exit_events`.
-`properties` are available in that sequence's templates as `{{ plan }}`.
+Templates can use event properties such as `{{ plan }}`. Mailroom stores these properties in the event history even after a sequence ends. Keep passwords, sign-in links and other secrets out of event payloads.
 
 ## Templates
 

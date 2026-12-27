@@ -28,7 +28,7 @@ For both sends and events, provide an \`Idempotency-Key\` header (MCP argument \
 
 | Kind | What | How the app sends |
 |---|---|---|
-| **auth** | Emails the user asked for or must get about their account: sign-in links, codes, password resets, email verification, security alerts. Always delivered, no unsubscribe. | \`POST /v1/send\` |
+| **auth** | Sign-in links, codes, password resets, email verification and security alerts. These skip unsubscribe preferences. Hard bounces still block delivery. | \`POST /v1/send\` |
 | **updates** | Everything else: onboarding, tips, milestones, alerts, announcements. Each belongs to a topic people can mute. | \`POST /v1/events\` → sequences |
 
 ### 1. Auth emails: \`POST /v1/send\`
@@ -48,7 +48,7 @@ POST /v1/events
 - Events must be **declared** first: \`PUT /v1/event-types/:name { "description": "When the app sends it" }\`. Unknown events are rejected (\`unknown_event\`). Name them \`thing.past_tense\`: \`user.signed_up\`, \`account.connected\`, \`post.scheduled\`.
 - Send \`user.signed_up\` **only after the email is confirmed**.
 - Which events exist is the app's choice: declare the moments that matter for its emails. Put the user's **current state** in attributes (e.g. \`onboarding_state\`) so emails read it when they go out; attribute changes that shouldn't trigger anything can go through \`PUT /v1/contacts/:userId\` instead of an event.
-- \`properties\` are details of this occurrence, available in that sequence's templates as \`{{ name }}\`, deleted when the sequence finishes.
+- \`properties\` describe this event. Templates can use them as \`{{ name }}\`. They remain in the event history after the sequence ends, so keep secrets out of them.
 - Send events **in the background** (e.g. \`ctx.waitUntil\`). A slow or down Mailroom must never fail sign-up or any user action.
 - The app never names sequences. Sequences listen for events, so new emails need no app deploy.
 

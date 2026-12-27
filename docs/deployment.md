@@ -1,6 +1,8 @@
 # Deploy Mailroom
 
-Use Node.js 24 and run `npm ci` in the project root. You need a Cloudflare account with Workers, D1 and R2, plus an AWS account with SES and SNS in your chosen region. The commands below assume a new installation. For an existing installation, see [Upgrades](#upgrades).
+For a new installation, [clone Mailroom](../README.md#run-locally) and run `npm ci` with Node.js 24 in the repository root. You can skip the local database and demo steps. For an existing installation, see [Upgrades](#upgrades).
+
+Have a Cloudflare account with Workers, D1 and R2, an AWS account with SES and SNS in the same region, and access to DNS for your sending domain. Decide where you'll host the dashboard and which administrator email address will receive the first sign-in link.
 
 ## 1. Create storage
 
@@ -18,7 +20,13 @@ Record the account ID and D1 database ID. If Wrangler offers to edit `wrangler.j
 
 ## 2. Configure this installation
 
-Run `npm run setup:deploy` for a guided first setup, or copy [`.env.deploy.example`](../.env.deploy.example) to `.env.deploy` and replace the example values. The same names can be supplied as environment variables, which take precedence over the file.
+Run the wizard from the repository root.
+
+```sh
+npm run setup:deploy
+```
+
+The wizard writes a Git-ignored `.env.deploy` on your machine. It makes no cloud changes. Keep credentials for [step 4](#4-set-worker-secrets-and-deploy). To configure manually, copy [`.env.deploy.example`](../.env.deploy.example) to `.env.deploy` and replace the example values. Environment variables take precedence over the file.
 
 | Setting | Value |
 | --- | --- |
@@ -35,7 +43,11 @@ Run `npm run setup:deploy` for a guided first setup, or copy [`.env.deploy.examp
 
 ## 3. Prepare the email provider
 
-Verify the login sender in SES, then **create an empty configuration set matching `SES_CONFIGURATION_SET` before the first email login**. Login emails already use that configuration set. In the [SES sandbox](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html), verify the administrator's recipient address as well. You can also use Google for the first sign-in.
+Before requesting a sign-in link, select the region from `AWS_REGION` in the Amazon SES console.
+
+1. [Verify the sender](https://docs.aws.amazon.com/ses/latest/dg/creating-identities.html) in `LOGIN_FROM` or its domain. This address sends dashboard sign-in links. You'll configure each project's sending domains later.
+2. Create an empty configuration set with the exact name in `SES_CONFIGURATION_SET`. The first login email already uses this set. The wizard also prints an AWS CLI command for this step.
+3. If the region is in the [SES sandbox](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html), verify the recipient address you'll use from `ALLOWED_EMAILS` too. [Google sign-in](#google-sign-in) is also available.
 
 Use dedicated AWS credentials. Mailroom calls the following [SES v2 actions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_sesv2.html) and [SNS actions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_sns.html). Restrict them to the intended region, identities, configuration set and topic where supported.
 
@@ -59,9 +71,16 @@ For a first deployment, create a private `secrets.json` in the repository root u
 
 `APP_SECRET` protects product login secrets, unsubscribe links and webhook URLs. `BETTER_AUTH_SECRET` protects dashboard sessions. Optional secrets include Google and Cloudflare credentials described below. An optional `ADMIN_API_KEY` grants unrestricted API access. Leave it unset unless you need a bootstrap key.
 
+First, check the project and preview the deployment locally.
+
 ```sh
 npm run check
 npm run deploy -- --dry-run
+```
+
+Confirm the Cloudflare account, Worker, database and buckets match the settings from steps 1 and 2. The next commands update the remote database, publish the Worker with its secrets and list the configured secret names.
+
+```sh
 npm run db:migrate:remote
 npm run deploy -- --secrets-file secrets.json
 npm run cf -- secret list
@@ -69,7 +88,15 @@ npm run cf -- secret list
 
 The [Wrangler secrets file](https://developers.cloudflare.com/workers/configuration/secrets/#upload-secrets-alongside-code) supplies encrypted Worker secrets with the deployment. Remove the local file after saving a protected backup. For a single later change, use an interactive command such as `npm run cf -- secret put GOOGLE_CLIENT_ID`. Do not upload `.dev.vars`, put credentials in `.env.deploy`, or reuse a deployment API token as a runtime credential.
 
-Open `/health` on your origin and check for `{"ok":true}`. Sign in as an allowed administrator. In the dashboard run **Run one-time setup** to configure bounce suppression and SNS feedback. Add a project, create its SES identities, publish its DNS records and check verification. Create a product key and follow the [integration guide](api.md).
+## 5. Create your first project
+
+1. Open `/health` on your `APP_URL` and check for `{"ok":true}`. Open the dashboard and sign in with an address from `ALLOWED_EMAILS`. On a hosted instance, check that address's inbox for the link.
+2. Go to **Platform settings → Run one-time setup**. This configures bounce suppression and the SNS feedback feed. Check the **Bounce/complaint feed** status after SNS confirms the subscription.
+3. Choose **New project**. Enter a name, slug, root domain such as `example.com` and default language. Check the domain before selecting **Create project**. Mailroom starts SES setup immediately and can publish DNS records automatically if it has [Cloudflare access](#project-cloudflare-connections) to the zone.
+4. Review **Sending domains**. For `example.com`, the two identities are `auth.example.com` and `updates.example.com`. If setup was interrupted, choose **Set up sending domains**. Add any missing DNS records at your provider, then choose **Check status** to verify both identities.
+5. In **Project settings → API keys**, name a key and select **Create key**. Copy it now. Follow the [REST guide](api.md) or [MCP guide](mcp.md) to check the connection without sending mail.
+
+You can send email while keeping your current incoming mail provider. Only [enable an inbox](#inboxes-receiving-mail) if you want Mailroom to receive mail. Review existing MX records before switching providers.
 
 ## Upgrades
 
