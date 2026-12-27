@@ -1,13 +1,24 @@
-import type { ReactNode } from 'react';
 import {
-  ArrowLeft, ArrowRight, Bell, ChevronDown, ChevronUp, CornerDownLeft, Mail, MailOpen, Search, Settings2, X,
+  Archive, ArrowLeft, ArrowRight, Bell, ChevronDown, ChevronUp, CornerDownLeft, Forward, Inbox, Mail, MailOpen,
+  Reply, Search, Settings2, ShieldAlert, X,
 } from 'lucide-react';
-import { InboxFolders, InboxList, inboxPath, mailLink, type MailView } from './inbox-views';
+import { InboxFolders, InboxList, inboxPath, mailLink, mailQuery, messagePath, type InboxStatus, type MailView } from './inbox-views';
+import { Flash } from './feedback';
 import { Button, buttonVariants } from './ui/button';
 import { Input } from './ui/input';
 import { NativeSelect } from './ui/native-select';
 
-function MailToolbar({ view, enabled, restricted }: { view: MailView; enabled: boolean; restricted: boolean }) {
+export type MailData = {
+  view: MailView;
+  enabled: boolean;
+  restricted: boolean;
+  stamp: string;
+  notice: { ok?: string; err?: string };
+  canReply?: boolean;
+  canForward?: boolean;
+};
+
+function MailToolbar({ view, enabled, restricted }: MailData) {
   const { slug, domain, mailbox, q, unread, status, addresses } = view;
   const base = inboxPath(slug);
   const delivery = restricted ? 'Notifications' : 'Notifications & forwarding';
@@ -20,7 +31,7 @@ function MailToolbar({ view, enabled, restricted }: { view: MailView; enabled: b
       <form className="mail-search" method="get" action={base} role="search">
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input name="q" type="search" defaultValue={q} aria-label="Search by sender or subject"
+          <Input key={q ?? ''} name="q" type="search" defaultValue={q} aria-label="Search by sender or subject"
             placeholder="Search mail" className="h-9 border-transparent bg-muted pr-10 pl-9 text-[13px] focus-visible:bg-background" />
           <Button type="submit" variant="ghost" size="icon-sm" className="absolute top-1 right-1 text-muted-foreground" aria-label="Search mail">
             <CornerDownLeft />
@@ -32,12 +43,12 @@ function MailToolbar({ view, enabled, restricted }: { view: MailView; enabled: b
         )}
         {unread && <input type="hidden" name="unread" value="1" />}
         <div className="mail-filters">
-          <NativeSelect aria-label="Folder" name="status" defaultValue={status}>
+          <NativeSelect aria-label="Folder" name="status" key={status} defaultValue={status}>
             <option value="inbox">Inbox</option>
             <option value="archived">Archived</option>
             <option value="spam">Spam</option>
           </NativeSelect>
-          <NativeSelect aria-label="Address" name="mailbox" defaultValue={mailbox || ''}>
+          <NativeSelect aria-label="Address" name="mailbox" key={'address-' + mailbox} defaultValue={mailbox || ''}>
             <option value="">All addresses</option>
             {addresses.map((local) => <option key={local} value={local}>{local}@{domain}</option>)}
           </NativeSelect>
@@ -80,14 +91,32 @@ function EmptyReader({ view, enabled }: { view: MailView; enabled: boolean }) {
   );
 }
 
-export function ReadingTools({ view, children }: { view: MailView; children: ReactNode }) {
+function ReadingTools({ view, canReply, canForward }: MailData) {
+  const { slug, selected, status, mailbox, q, unread } = view;
   const index = view.rows.findIndex(row => row.id === view.selected);
+  const action = messagePath(slug, selected!) + '/status' + mailQuery({ mailbox, q, unread });
+  const move = (destination: InboxStatus, label: string, Icon: typeof Archive) => (
+    <form method="post" action={action} data-mail-move className="inline-flex">
+      <input type="hidden" name="status" value={destination} />
+      <Button type="submit" variant="ghost" size="sm" title={label} aria-label={label}>
+        <Icon /><span>{label}</span>
+      </Button>
+    </form>
+  );
   return (
     <div className="mail-reading-tools flex min-h-14 flex-wrap items-center gap-1 border-b bg-background px-3 py-2">
       <a className={buttonVariants({ size: 'icon-sm', variant: 'ghost' })} href={mailLink(view)}
         aria-label="Back to messages" title="Back to messages"><ArrowLeft /></a>
       <span className="mx-1 h-4 border-l" />
-      {children}
+      {canReply && <a className={buttonVariants({ size: 'sm', variant: 'ghost' })} href="#reply" title="Reply" aria-label="Reply">
+        <Reply /><span>Reply</span>
+      </a>}
+      {canForward && <a className={buttonVariants({ size: 'sm', variant: 'ghost' })} href="#forward" title="Forward" aria-label="Forward">
+        <Forward /><span>Forward</span>
+      </a>}
+      {status !== 'inbox' && move('inbox', 'Move to inbox', Inbox)}
+      {status === 'inbox' && move('archived', 'Archive', Archive)}
+      {status !== 'spam' && move('spam', 'Spam', ShieldAlert)}
       <div className="ml-auto flex gap-0.5">
         {([[-1, 'Newer message', ChevronUp], [1, 'Older message', ChevronDown]] as const).map(([offset, label, Icon]) => {
           const next = index === -1 ? undefined : view.rows[index + offset];
@@ -101,24 +130,22 @@ export function ReadingTools({ view, children }: { view: MailView; children: Rea
   );
 }
 
-export function MailWorkspace({ view, enabled, restricted, stamp, notice, children }: {
-  view: MailView;
-  enabled: boolean;
-  restricted: boolean;
-  stamp?: string;
-  notice: ReactNode;
-  children?: ReactNode;
-}) {
+export function MailWorkspace({ mail, readerHtml }: { mail: MailData; readerHtml: string }) {
+  const { view, enabled, stamp, notice } = mail;
   return (
     <div className="mail-workspace" data-reading={view.selected || undefined} data-list-url={mailLink(view)}
-      data-inbox-live={stamp ? inboxPath(view.slug, { stamp: '1' }) : undefined} data-stamp={stamp}>
-      <MailToolbar view={view} enabled={enabled} restricted={restricted} />
-      {notice}
+      data-inbox-live={!view.selected ? inboxPath(view.slug, { stamp: '1' }) : undefined} data-stamp={stamp}>
+      <MailToolbar {...mail} />
+      <Flash {...notice} />
       <div className="mail-columns">
         <InboxFolders {...view} />
         <InboxList {...view} />
         <section className="mail-reader" aria-label="Reading pane">
-          {children ?? <EmptyReader view={view} enabled={enabled} />}
+          {view.selected ? <>
+            <ReadingTools {...mail} />
+            <p role="alert" data-mail-error hidden className="border-b px-4 py-2 text-sm text-destructive" />
+            <div key={view.selected} data-reader-content dangerouslySetInnerHTML={{ __html: readerHtml }} />
+          </> : <EmptyReader view={view} enabled={enabled} />}
         </section>
       </div>
     </div>

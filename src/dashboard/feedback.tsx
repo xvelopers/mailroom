@@ -1,4 +1,14 @@
 import { Badge } from './ui/badge';
+import { Alert } from './ui/alert';
+
+export function Flash({ ok, err }: { ok?: string; err?: string }) {
+  return (
+    <>
+      {ok && <Alert className="mb-4 border-success/20 bg-success-soft text-success" role="status">{ok}</Alert>}
+      {err && <Alert className="mb-4 border-destructive/20 bg-destructive/5 text-destructive">{err}</Alert>}
+    </>
+  );
+}
 
 export function StatusPill({ status }: { status: string | null | undefined }) {
   const label = (status || 'unknown').toLowerCase();

@@ -1,16 +1,10 @@
 import { cn } from 'cn';
-import { Archive, AtSign, Forward, Inbox, Mail, Paperclip, Reply, Send, ShieldAlert } from 'lucide-react';
+import { Archive, AtSign, Forward, Inbox, Mail, Paperclip, Reply, ShieldAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type { InboundMessage, InboxStatus } from '../env';
-import { attachmentsOf, type inboxCounts } from '../services/inbox';
-import { MAX_REPLY_LENGTH, type InboxReply, type prepareReply } from '../services/inboxReplies';
-import { ago, StatusPill } from './feedback';
+import { ago } from './feedback';
 import { projectPath } from './shell';
 import { Badge } from './ui/badge';
-import { Button, buttonVariants } from './ui/button';
-import { Alert } from './ui/alert';
-import { Field, FieldLabel } from './ui/field';
-import { Textarea } from './ui/textarea';
+import { buttonVariants } from './ui/button';
 
 export function mailQuery(query: Record<string, string | undefined>) {
   const q = new URLSearchParams(Object.entries(query).filter((e): e is [string, string] => !!e[1])).toString();
@@ -22,6 +16,19 @@ export const inboxPath = (slug: string, query: Record<string, string | undefined
 
 export const messagePath = (slug: string, id: string) => `${projectPath(slug, 'inbox')}/${encodeURIComponent(id)}`;
 
+export type InboxStatus = keyof typeof folders;
+
+export type MailRow = {
+  id: string;
+  from_email: string;
+  from_name: string | null;
+  received_at: number;
+  subject: string | null;
+  snippet: string | null;
+  read_at: number | null;
+  attachmentCount: number;
+};
+
 export type MailView = {
   slug: string;
   domain: string;
@@ -30,8 +37,9 @@ export type MailView = {
   q?: string;
   unread?: string;
   addresses: string[];
-  counts: Awaited<ReturnType<typeof inboxCounts>>;
-  rows: InboundMessage[];
+  counts: Record<InboxStatus, { total: number; unread: number }>;
+  rows: MailRow[];
+  now: number;
   selected?: string;
   empty: string;
 };
@@ -55,63 +63,11 @@ export function MailComposer({ id, children }: { id: 'reply' | 'forward'; childr
   );
 }
 
-export function ReplyComposer({ action, target, region, sender }: {
-  action: string;
-  target: Awaited<ReturnType<typeof prepareReply>>;
-  region: string;
-  sender: string;
-}) {
-  return (
-    <MailComposer id="reply">
-      {!('token' in target) ? <Alert>{target.error}</Alert> : (
-        <form method="post" action={action} className="space-y-4">
-          {target.token
-            ? <input type="hidden" name="reply_token" value={target.token} />
-            : <Alert>Configure Amazon SES credentials to enable replies.</Alert>}
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 text-[13px] leading-5">
-            <dt className="text-muted-foreground">From</dt><dd className="wrap-anywhere">{target.from}</dd>
-            <dt className="text-muted-foreground">To</dt><dd className="font-medium wrap-anywhere">{target.to}</dd>
-            <dt className="text-muted-foreground">Subject</dt><dd className="wrap-anywhere">{target.subject}</dd>
-          </dl>
-          {target.to !== sender && <Alert>Check the recipient. This message uses a different Reply-To address.</Alert>}
-          <Field>
-            <FieldLabel htmlFor="reply-body">Your reply</FieldLabel>
-            <Textarea name="body" id="reply-body" required disabled={!target.token} maxLength={MAX_REPLY_LENGTH} rows={5} className="p-3 dark:bg-background" placeholder="Write a reply…" />
-          </Field>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="min-w-44 flex-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-              Verify {target.from} in Amazon SES ({region}) before sending. The auth and updates subdomains don’t cover this mailbox.
-            </p>
-            <Button type="submit" disabled={!target.token}><Send aria-hidden="true" /> Send reply</Button>
-          </div>
-        </form>
-      )}
-    </MailComposer>
-  );
-}
-
-export function ReplyEntry({ reply }: { reply: InboxReply }) {
-  return (
-    <li id={reply.id} className="space-y-2 py-3.5">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        <Reply aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-        <strong className="font-medium wrap-anywhere">{reply.from_email}</strong>
-        <span className="wrap-anywhere text-muted-foreground">to {reply.to_email}</span>
-        <StatusPill status={reply.status} />
-        <time dateTime={new Date(reply.created_at).toISOString()} title={new Date(reply.created_at).toUTCString()} className="ml-auto whitespace-nowrap text-muted-foreground">{ago(reply.created_at)}</time>
-      </div>
-      <p className="text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">{reply.body}</p>
-      {reply.error && <Alert>{reply.error}</Alert>}
-      {reply.status === 'suppressed' && <Alert>The address is on the suppression list. This reply was not sent.</Alert>}
-    </li>
-  );
-}
-
 const folders = {
   inbox: { label: 'Inbox', icon: Inbox },
   archived: { label: 'Archived', icon: Archive },
   spam: { label: 'Spam', icon: ShieldAlert },
-} satisfies Record<InboxStatus, { label: string; icon: typeof Inbox }>;
+} satisfies Record<string, { label: string; icon: typeof Inbox }>;
 
 const folderLink = (active: boolean) => buttonVariants({
   variant: 'ghost',
@@ -182,7 +138,7 @@ const avatarColors = [
   'bg-rose-500/10 text-rose-800 dark:text-rose-300',
 ];
 
-export function SenderAvatar({ message }: { message: InboundMessage }) {
+export function SenderAvatar({ message }: { message: Pick<MailRow, 'from_name' | 'from_email'> }) {
   const name = message.from_name?.trim() || message.from_email.split('@')[0];
   const words = name.match(/[\p{L}\p{N}]+/gu) ?? [];
   const initials = [words[0], words.length > 1 && words.at(-1)]
@@ -230,7 +186,7 @@ export function InboxList(view: MailView) {
         {rows.map((m) => {
           const active = m.id === selected;
           const received = new Date(m.received_at);
-          const attachments = attachmentsOf(m).length;
+          const attachments = m.attachmentCount;
           return (
             <li key={m.id} className="border-b">
               <a
@@ -249,7 +205,7 @@ export function InboxList(view: MailView) {
                     <span className={cn('min-w-0 flex-1 truncate text-sm leading-5', m.read_at ? 'font-medium' : 'font-semibold')}
                       title={m.from_email}>{m.from_name || m.from_email}</span>
                     {!m.read_at && <span className="size-1.5 shrink-0 rounded-full bg-foreground"><span className="sr-only">Unread</span></span>}
-                    <time dateTime={received.toISOString()} title={received.toUTCString()} className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{ago(m.received_at)}</time>
+                    <time dateTime={received.toISOString()} title={received.toUTCString()} className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{ago(m.received_at, view.now)}</time>
                   </span>
                   <span className="flex min-w-0 items-center gap-1.5">
                     <span className={cn('min-w-0 flex-1 truncate text-[13px] leading-[18px]', !m.read_at && 'font-semibold')}>
@@ -276,7 +232,7 @@ export function InboxList(view: MailView) {
 }
 
 /** Pass/fail chips from Cloudflare's own check of the sender. */
-export function AuthChecks({ m }: { m: InboundMessage }) {
+export function AuthChecks({ m }: { m: Record<'spf' | 'dkim' | 'dmarc', string | null> }) {
   const chip = (label: string, value: string | null) => (
     <Badge key={label} variant={value === 'pass' ? 'success' : value === 'fail' ? 'destructive' : 'secondary'}>
       {label} {value ?? 'unknown'}

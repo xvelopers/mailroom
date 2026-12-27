@@ -55,8 +55,8 @@ try {
   }
   const incoming = await receive('one', 'question', ['Reply-To: support@example.test', 'References: <prior@example.test>']);
   const url = '/p/one/inbox/' + incoming.id;
-  const request = (path, fields, session = 'one') => worker.fetch(new Request(origin + path, {
-    headers: { origin, cookie: 'mr_session=' + session, accept: 'application/vnd.mailroom.dashboard+json' },
+  const request = (path, fields, session = 'one', headers = {}) => worker.fetch(new Request(origin + path, {
+    headers: { origin, cookie: 'mr_session=' + session, accept: 'application/vnd.mailroom.dashboard+json', ...headers },
     ...(fields && { method: 'POST', body: new URLSearchParams(fields) }),
   }), env);
   async function page(path = url) {
@@ -87,6 +87,29 @@ try {
   assert.equal(await sql('SELECT read_at FROM inbound_messages WHERE id=?', incoming.id).first('read_at'), null);
   assert.doesNotMatch(await page(inbox + '?mailbox=other'), /data-message-id=/);
   assert.doesNotMatch(await page(inbox + '?q=unrelated'), /data-message-id=/);
+  const loadMail = async (path, version = 'full') => {
+    const response = await request(path, undefined, 'one', { 'X-Mailroom-List': version });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const initial = await loadMail(inbox);
+  assert.equal(initial.html, '');
+  assert.equal(initial.mail.view.counts.inbox.unread, 1);
+  assert.deepEqual(initial.mail.view.rows.map(row => row.id), [incoming.id]);
+  assert.deepEqual(Object.keys(initial.mail.view.rows[0]).sort(),
+    ['attachmentCount', 'from_email', 'from_name', 'id', 'read_at', 'received_at', 'snippet', 'subject']);
+  const version = 'inbox:' + initial.mail.stamp;
+  const read = await loadMail(url, version);
+  assert.equal(read.reader.selected, incoming.id);
+  assert.equal(read.reader.counts.inbox.unread, 0);
+  assert.ok(!read.mail && !read.shell, 'Reader response must not recreate the workspace');
+  assert.doesNotMatch(read.html, /data-message-list|mail-folders/);
+  assert.match(read.html, /name="reply_token"/);
+  assert.equal((await loadMail(url, 'inbox:' + read.reader.stamp)).reader.selected, incoming.id);
+  assert.ok((await loadMail(url, version)).mail, 'Stale list should receive updated rows');
+  assert.ok((await loadMail(url, 'archived:' + read.reader.stamp)).mail, 'Folder must match');
+  assert.ok((await loadMail(url + filters, 'inbox:' + read.reader.stamp)).mail, 'Unread list needs fresh rows');
+  assert.equal((await request(url, undefined, 'two', { 'X-Mailroom-List': version })).status, 403);
   const opened = await page(url + filters);
   assert.ok(opened.includes(`data-reading="${incoming.id}"`));
   assert.ok(opened.includes(`data-message-id="${incoming.id}"`), 'The opened message stays selected in Unread');

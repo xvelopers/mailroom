@@ -3,7 +3,7 @@ import { Input } from './ui/input';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { Archive, AtSign, Forward, Reply, Circle, CircleCheck, Braces, Eye, History, Inbox as InboxIcon, Mail, MessagesSquare, Paperclip, Search, ShieldAlert, SlidersHorizontal, Tag, Users, Workflow, Zap } from 'lucide-react';
+import { AtSign, Circle, CircleCheck, Braces, Eye, History, Inbox as InboxIcon, Mail, MessagesSquare, Paperclip, Search, SlidersHorizontal, Tag, Users, Workflow, Zap } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import type { Env, Product, Stream } from '../env';
@@ -62,13 +62,13 @@ import { ago, StatusPill } from './feedback';
 import { ActivityPanel, type ActivityProps } from './activity';
 import { activityPeriod, getActivity } from './activity-data';
 import { projectPath, type ShellProps } from './shell';
-import { DASHBOARD_PAGE_TYPE, type DashboardPage } from './page-data';
+import { DASHBOARD_PAGE_TYPE, MAIL_LIST_HEADER, type DashboardPage, type ReaderUpdate } from './page-data';
 import { deleteEventType, listEventTypes, sequencesUsing, upsertEventType } from '../services/events';
 import { productChecklist } from '../services/status';
 import { checkSenderLogoRecords, getSenderLogo, publishSenderLogo, saveSenderLogo, senderLogoRecords } from '../services/senderLogos';
 import { SenderLogoSettings } from './sender-logo';
 import {
-  addMailbox, enableInbox, getInboxDomain, inboxStamp, listMailboxes, removeMailbox, inboxCounts, inboxReady, listedAttachments, listInbox, mailDocument, hasRemoteImages,
+  addMailbox, attachmentsOf, enableInbox, getInboxDomain, inboxSummary, listMailboxes, removeMailbox, inboxCounts, inboxReady, listedAttachments, listInbox, mailDocument, hasRemoteImages,
   markRead, parseStored, refreshInbox, requireInboundMessage, reviewInboxActivation, setInboxStatus, threadOf,
 } from '../services/inbox';
 import {
@@ -76,14 +76,15 @@ import {
   finishCloudflareOAuth, saveCloudflareZone, startCloudflareOAuth,
 } from '../services/projectCloudflare';
 import { CloudflareSettings } from './cloudflare-settings';
-import { AuthChecks, formatBytes, type MailView, SenderAvatar, mailLink, mailQuery, inboxPath, messagePath, ReplyComposer, ReplyEntry } from './inbox-views';
+import { AuthChecks, formatBytes, type MailView, SenderAvatar, mailLink, mailQuery, inboxPath, messagePath } from './inbox-views';
+import { ReplyComposer, ReplyEntry } from './inbox-reply';
 import { prepareReply, sendInboxReply, threadReplies } from '../services/inboxReplies';
 import { prepareForward, sendInboxForward } from '../services/inboxManualForward';
 import { ForwardComposer } from './inbox-forward';
 import { changePush, pushPublicKey, type PushSession } from '../services/inboxPush';
 import { addForward, listForwards, removeForward } from '../services/inboxForwarding';
 import { BrowserAlerts, ForwardingSettings } from './inbox-delivery';
-import { MailWorkspace, ReadingTools } from './mail-workspace';
+import { MailWorkspace, type MailData } from './mail-workspace';
 import type { InboundMessage, InboxStatus } from '../env';
 
 /**
@@ -127,13 +128,14 @@ dash.use('*', async (c, next) => {
   await next();
 });
 
-const go = (c: C, path: string, msg: { ok?: string; err?: string } = {}) => {
+const withNotice = (path: string, msg: { ok?: string; err?: string } = {}) => {
   const q = new URLSearchParams();
   if (msg.ok) q.set('ok', msg.ok);
   if (msg.err) q.set('err', msg.err);
   const s = q.toString();
-  return c.redirect(s ? `${path}${path.includes('?') ? '&' : '?'}${s}` : path);
+  return s ? `${path}${path.includes('?') ? '&' : '?'}${s}` : path;
 };
+const go = (c: C, path: string, msg?: { ok?: string; err?: string }) => c.redirect(withNotice(path, msg));
 const cloudflareError = (error: unknown) =>
   error instanceof HttpError ? error.message : 'Mailroom could not complete the Cloudflare operation. Try again.';
 
@@ -168,10 +170,11 @@ async function requirePageProject(c: C, slug: string) {
   return project;
 }
 
-async function Page(c: C, title: string, nav: ReturnType<typeof productNav> | { section: string } | undefined, body: ReactNode, { detail, detailHeader, products }: {
+async function Page(c: C, title: string, nav: ReturnType<typeof productNav> | { section: string } | undefined, body: ReactNode, { detail, detailHeader, products, mail }: {
   detail?: boolean;
   detailHeader?: ShellProps['detailHeader'];
   products?: DashboardProduct[];
+  mail?: MailData;
 } = {}) {
   const activeSlug = nav && 'workspace' in nav ? nav.workspace.slug : undefined;
   const workspaces = (products ?? c.get('pageProducts') ?? await listDashboardProducts(c.env))
@@ -180,6 +183,7 @@ async function Page(c: C, title: string, nav: ReturnType<typeof productNav> | { 
   const workspace = workspaces.find(({ slug }) => slug === activeSlug);
   const page: DashboardPage = {
     title,
+    mail,
     shell: {
       email: c.get('email'),
       restricted: Boolean(c.get('productId')),
@@ -192,7 +196,13 @@ async function Page(c: C, title: string, nav: ReturnType<typeof productNav> | { 
     html: renderToString(<>{!detail && <Flash {...flash(c)} />}{body}</>),
   };
   c.header('Vary', 'Accept', { append: true });
+  if (mail) c.header('Vary', MAIL_LIST_HEADER, { append: true });
   if (c.req.header('Accept') === DASHBOARD_PAGE_TYPE) {
+    // Older clients expect a complete page of HTML until their next document load.
+    if (mail && !c.req.header(MAIL_LIST_HEADER)) {
+      page.html = renderToString(<MailWorkspace mail={mail} readerHtml={page.html} />);
+      delete page.mail;
+    }
     return c.body(JSON.stringify(page), 200, { 'Content-Type': `${DASHBOARD_PAGE_TYPE}; charset=utf-8` });
   }
   const url = new URL(c.req.url);
@@ -1979,24 +1989,28 @@ function mailFilters(c: C) {
   };
 }
 
-async function mailboxView(c: C, p: Product, selected?: InboundMessage) {
+async function mailboxView(c: C, p: Product, selected?: InboundMessage): Promise<MailData> {
   const status = selected?.status ?? inboxStatus(c.req.query('status'));
   const { mailbox, q, unread } = mailFilters(c);
-  const [domain, mailboxes, counts, rows, stamp] = await Promise.all([
+  const [domain, mailboxes, counts, rows] = await Promise.all([
     getInboxDomain(c.env, p.id),
     listMailboxes(c.env, p.id),
     inboxCounts(c.env, p.id),
     listInbox(c.env, p.id, { status, mailbox, q, unread: !!unread, selected: selected?.id }),
-    selected ? undefined : inboxStamp(c.env, p.id),
   ]);
   const addresses = [...new Set([...mailboxes.map(m => m.local_part), ...counts.mailboxes.map(m => m.mailbox)])];
   const empty = q || mailbox ? 'No messages match these filters.' : unread ? 'You’re all caught up.'
     : status !== 'inbox' ? 'This folder is empty.' : !domain ? 'Open Inbox settings to start receiving mail.'
     : mailboxes.length ? `Send a test email to ${mailboxes[0].local_part}@${p.domain}.` : 'Add an address in Inbox settings to receive mail.';
   const view: MailView = {
-    slug: p.slug, domain: p.domain, status, mailbox, q, unread, addresses, counts, rows, selected: selected?.id, empty,
+    slug: p.slug, domain: p.domain, status, mailbox, q, unread, addresses, selected: selected?.id, empty, now: Date.now(),
+    counts: { inbox: counts.inbox, archived: counts.archived, spam: counts.spam },
+    rows: rows.map(m => ({
+      id: m.id, from_email: m.from_email, from_name: m.from_name, subject: m.subject, snippet: m.snippet,
+      read_at: m.read_at, received_at: m.received_at, attachmentCount: attachmentsOf(m).length,
+    })),
   };
-  return { view, enabled: !!domain, restricted: !!c.get('productId'), stamp };
+  return { view, enabled: !!domain, restricted: !!c.get('productId'), stamp: counts.stamp, notice: flash(c) };
 }
 
 async function inboxSettings(c: C, p: Product) {
@@ -2030,14 +2044,11 @@ async function inboxSettings(c: C, p: Product) {
 dash.get('/p/:slug/inbox', async (c) => {
   if (c.req.query('stamp') === '1') {
     const product = await requireProduct(c.env, c.req.param('slug'));
-    return c.json({ stamp: await inboxStamp(c.env, product.id) });
+    return c.json({ stamp: (await inboxSummary(c.env, product.id)).stamp });
   }
   const p = await requirePageProject(c, c.req.param('slug'));
   if (c.req.query('view') === 'setup' || c.req.query('review_mx') === '1') return inboxSettings(c, p);
-  const workspace = await mailboxView(c, p);
-  return Page(c, `Inbox · ${p.name}`, productNav(p, 'inbox'), (
-    <MailWorkspace {...workspace} notice={<Flash {...flash(c)} />} />
-  ), { detail: true });
+  return Page(c, `Inbox · ${p.name}`, productNav(p, 'inbox'), null, { detail: true, mail: await mailboxView(c, p) });
 });
 
 dash.get('/p/:slug/inbox/delivery', async (c) => {
@@ -2156,10 +2167,16 @@ dash.get('/p/:slug/inbox/:id', async (c) => {
     threadReplies(c.env, m),
     markRead(c.env, m),
   ]);
-  const [target, forward, workspace] = await Promise.all([
+  const filters = mailFilters(c);
+  const view = { slug: p.slug, status: m.status, ...filters };
+  const listVersion = c.req.header(MAIL_LIST_HEADER);
+  // Never reuse a list across folders, or where Unread may need to fill a vacated row.
+  const reuseList = c.req.header('Accept') === DASHBOARD_PAGE_TYPE && !filters.unread
+    && listVersion?.startsWith(m.status + ':');
+  const [target, forward, summary] = await Promise.all([
     prepareReply(c.env, p, m, email, c.get('sessionHash')),
     prepareForward(c.env, p, m, email, c.get('sessionHash')),
-    mailboxView(c, p, m),
+    reuseList ? inboxSummary(c.env, p.id, m) : undefined,
   ]);
   const conversation = [
     ...thread.map((incoming) => ({ time: incoming.received_at, incoming })),
@@ -2167,31 +2184,13 @@ dash.get('/p/:slug/inbox/:id', async (c) => {
   ].sort((a, b) => a.time - b.time);
   const attachments = listedAttachments(email);
   const self = messagePath(p.slug, m.id);
-  const suffix = mailQuery(mailFilters(c));
-  const move = (status: InboxStatus, label: string, Icon: typeof Archive) => (
-    <form method="post" action={`${self}/status${suffix}`} className="inline-flex">
-      <input type="hidden" name="status" value={status} />
-      <Button type="submit" variant="ghost" size="sm" title={label} aria-label={label}>
-        <Icon /><span>{label}</span>
-      </Button>
-    </form>
-  );
+  const suffix = mailQuery(filters);
   const cc = (email.cc ?? []).flatMap((a) => ('address' in a && a.address ? [a.address] : []));
   const subject = m.subject || '(no subject)';
-  const { view } = workspace;
-  return Page(c, `${subject} · ${p.name}`, productNav(p, 'inbox'), (
-    <MailWorkspace {...workspace} notice={<Flash {...flash(c)} />}>
-      <ReadingTools view={view}>
-        {'token' in target && <a className={buttonVariants({ size: 'sm', variant: 'ghost' })} href="#reply" title="Reply" aria-label="Reply">
-          <Reply /><span>Reply</span>
-        </a>}
-        {forward && <a className={buttonVariants({ size: 'sm', variant: 'ghost' })} href="#forward" title="Forward" aria-label="Forward">
-          <Forward /><span>Forward</span>
-        </a>}
-        {m.status !== 'inbox' && move('inbox', 'Move to inbox', InboxIcon)}
-        {m.status === 'inbox' && move('archived', 'Archive', Archive)}
-        {m.status !== 'spam' && move('spam', 'Spam', ShieldAlert)}
-      </ReadingTools>
+  const title = `${subject} · ${p.name}`;
+  const tools = { canReply: 'token' in target, canForward: !!forward };
+  const body = (
+    <>
       <article className="mail-message" aria-labelledby="message-subject">
         <header className="space-y-4">
           <h1 id="message-subject" className="page-heading wrap-anywhere" dir="auto">{subject}</h1>
@@ -2281,8 +2280,18 @@ dash.get('/p/:slug/inbox/:id', async (c) => {
         <ReplyComposer action={`${self}/reply${suffix}`} target={target} region={c.env.AWS_REGION} sender={m.from_email} />
         {forward && <ForwardComposer action={`${self}/forward${suffix}`} target={forward} />}
       </div>
-    </MailWorkspace>
-  ), { detail: true });
+    </>
+  );
+  if (summary && listVersion === m.status + ':' + summary.beforeOpen) {
+    const update: ReaderUpdate = {
+      title, html: renderToString(body),
+      reader: { ...tools, selected: m.id, now: Date.now(), counts: summary.counts, stamp: summary.stamp, notice: flash(c) },
+    };
+    c.header('Vary', 'Accept, ' + MAIL_LIST_HEADER, { append: true });
+    return c.body(JSON.stringify(update), 200, { 'Content-Type': `${DASHBOARD_PAGE_TYPE}; charset=utf-8` });
+  }
+  const mail = { ...await mailboxView(c, p, m), ...tools };
+  return Page(c, title, productNav(p, 'inbox'), body, { detail: true, mail });
 });
 
 dash.post('/p/:slug/inbox/:id/forward', bodyLimit({ maxSize: 64 * 1024 }), async (c) => {
@@ -2316,9 +2325,10 @@ dash.post('/p/:slug/inbox/:id/status', async (c) => {
   const status = inboxStatus(str((await form(c)).status));
   await setInboxStatus(c.env, m, status);
   // Archiving or flagging spam is done with the message: go back to where it was.
-  return status === 'inbox'
-    ? go(c, messagePath(p.slug, m.id) + mailQuery(mailFilters(c)), { ok: 'Moved to inbox' })
-    : go(c, mailLink({ slug: p.slug, status: m.status, ...mailFilters(c) }), { ok: status === 'spam' ? 'Marked as spam' : 'Archived' });
+  const href = status === 'inbox'
+    ? withNotice(messagePath(p.slug, m.id) + mailQuery(mailFilters(c)), { ok: 'Moved to inbox' })
+    : withNotice(mailLink({ slug: p.slug, status: m.status, ...mailFilters(c) }), { ok: status === 'spam' ? 'Marked as spam' : 'Archived' });
+  return c.req.header('Accept') === 'application/json' ? c.json({ href }) : c.redirect(href);
 });
 
 dash.get('/p/:slug/inbox/:id/attachments/:n', async (c) => {

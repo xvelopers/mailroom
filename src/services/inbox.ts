@@ -315,28 +315,35 @@ export async function listInbox(env: Env, productId: string, filter: InboxFilter
   return (await env.DB.prepare(sql).bind(...args).all<InboundMessage>()).results;
 }
 
-export async function inboxCounts(env: Env, productId: string) {
+/** Check folder membership and unread counts without loading message rows or addresses. */
+export async function inboxSummary(env: Env, productId: string, opened?: InboundMessage) {
   const rows = (
     await env.DB.prepare(
-      `SELECT status, count(*) AS total, sum(CASE WHEN read_at IS NULL THEN 1 ELSE 0 END) AS unread
+      `SELECT status, count(*) AS total, sum(read_at IS NULL) AS unread, max(received_at) AS latest
        FROM inbound_messages WHERE product_id = ? GROUP BY status`,
-    ).bind(productId).all<{ status: InboxStatus; total: number; unread: number }>()
+    ).bind(productId).all<{ status: InboxStatus; total: number; unread: number; latest: number }>()
   ).results;
-  const mailboxes = (
-    await env.DB.prepare('SELECT mailbox, count(*) AS total FROM inbound_messages WHERE product_id = ? GROUP BY mailbox ORDER BY total DESC')
-      .bind(productId).all<{ mailbox: string; total: number }>()
-  ).results;
-  const by = (status: InboxStatus) => rows.find((r) => r.status === status) ?? { total: 0, unread: 0 };
-  return { inbox: by('inbox'), archived: by('archived'), spam: by('spam'), mailboxes };
+  const by = (status: InboxStatus) => {
+    const row = rows.find(r => r.status === status);
+    return { total: row?.total ?? 0, unread: row?.unread ?? 0 };
+  };
+  const counts = { inbox: by('inbox'), archived: by('archived'), spam: by('spam') };
+  // Opening one unread message is an expected difference from the list already on screen.
+  const version = (before: boolean) => (['inbox', 'archived', 'spam'] as const).flatMap(status => {
+    const { total, unread } = counts[status];
+    const justRead = before && opened?.status === status && opened.read_at == null;
+    return [total, unread + (justRead ? 1 : 0), rows.find(r => r.status === status)?.latest ?? 0];
+  }).join('.');
+  return { counts, stamp: version(false), beforeOpen: version(true) };
 }
 
-/** Changes whenever mail arrives, is read, or moves folder: the Inbox page polls it to know when to redraw. */
-export async function inboxStamp(env: Env, productId: string): Promise<string> {
-  const r = await env.DB.prepare(
-    `SELECT max(received_at) AS latest, count(*) AS total, sum(read_at IS NULL) AS unread, sum(status = 'inbox') AS inbox
-     FROM inbound_messages WHERE product_id = ?`,
-  ).bind(productId).first<Record<string, number | null>>();
-  return [r?.latest ?? 0, r?.total ?? 0, r?.unread ?? 0, r?.inbox ?? 0].join('.');
+export async function inboxCounts(env: Env, productId: string) {
+  const [{ counts, stamp }, mailboxes] = await Promise.all([
+    inboxSummary(env, productId),
+    env.DB.prepare('SELECT mailbox, count(*) AS total FROM inbound_messages WHERE product_id = ? GROUP BY mailbox ORDER BY total DESC')
+      .bind(productId).all<{ mailbox: string; total: number }>(),
+  ]);
+  return { ...counts, mailboxes: mailboxes.results, stamp };
 }
 
 export async function requireInboundMessage(env: Env, productId: string, id: string) {

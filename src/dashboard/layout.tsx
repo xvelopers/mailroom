@@ -3,7 +3,7 @@ import { renderToString } from 'react-dom/server';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import type { DashboardPage } from './page-data';
 import { createDashboardRouter } from './router';
-import { Alert } from './ui/alert';
+export { Flash } from './feedback';
 
 export async function dashboardDocument(page: DashboardPage, href: string) {
   const router = createDashboardRouter({
@@ -36,7 +36,8 @@ export function Layout({ title, children, dashboard }: { title: string; children
       </head>
       <body>
         {dashboard ? (
-          <div id="dashboard" data-shell={JSON.stringify(dashboard.shell)} data-title={dashboard.title} dangerouslySetInnerHTML={{
+          <div id="dashboard" data-shell={JSON.stringify(dashboard.shell)} data-title={dashboard.title}
+            data-mail={dashboard.mail && JSON.stringify(dashboard.mail)} dangerouslySetInnerHTML={{
             __html: dashboard.markup,
           }} />
         ) : (
@@ -49,12 +50,3 @@ export function Layout({ title, children, dashboard }: { title: string; children
 }
 
 export const documentHtml = (page: ReactNode) => '<!doctype html>' + renderToString(page);
-
-export function Flash({ ok, err }: { ok?: string; err?: string }) {
-  return (
-    <>
-      {ok && <Alert className="mb-4 border-success/20 bg-success-soft text-success" role="status">{ok}</Alert>}
-      {err && <Alert className="mb-4 border-destructive/20 bg-destructive/5 text-destructive">{err}</Alert>}
-    </>
-  );
-}

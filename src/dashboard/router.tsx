@@ -5,6 +5,7 @@ import {
 } from '@tanstack/react-router';
 import type { DashboardPage } from './page-data';
 import { DashboardSkeleton } from './loading';
+import { MailWorkspace } from './mail-workspace';
 import { DashboardContent, DashboardShell, type DashboardPreferences, type ShellProps } from './shell';
 import { Button } from './ui/button';
 
@@ -12,7 +13,7 @@ type DashboardRouterContext = {
   initialShell: ShellProps;
   loadPage: (href: string, signal: AbortSignal) => Promise<DashboardPage>;
   /** `refresh` reloads the current page's data in place (no navigation, scroll kept). */
-  mountPage?: (content: HTMLDivElement, refresh: () => Promise<void>) => () => void;
+  mountPage?: (content: HTMLDivElement, refresh: () => Promise<void>, navigate: (href: string) => void) => () => void;
   updateTitle?: (title: string) => void;
   getLinkDestination?: (event: MouseEvent<HTMLDivElement>) => string | undefined;
   preferences?: DashboardPreferences;
@@ -47,7 +48,18 @@ const project = createRoute({
     return <DashboardRouteContent page={project.useLoaderData()} />;
   },
 });
-const routeTree = rootRoute.addChildren([overview, project]);
+// Keep the successful match mounted during folder, search, history and reader transitions.
+// The inbox renders its own busy indicator while its request is in flight.
+const inbox = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/p/$slug/inbox/{-$messageId}',
+  ...pageOptions,
+  pendingMs: Infinity,
+  component: function InboxRoute() {
+    return <DashboardRouteContent page={inbox.useLoaderData()} />;
+  },
+});
+const routeTree = rootRoute.addChildren([overview, inbox, project]);
 
 function DashboardRouteLoading() {
   const { pathname, search } = useLocation();
@@ -65,9 +77,18 @@ function DashboardRouteContent({ page }: { page: DashboardPage }) {
   const content = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (content.current) return mountPage?.(content.current, () => router.invalidate());
+    if (content.current) return mountPage?.(content.current, () => router.invalidate(), (href: string) => {
+      if (href !== router.state.location.href) void router.navigate({ href });
+    });
   }, [mountPage, page, router]);
 
+  if (page.mail) {
+    return (
+      <div ref={content} data-page-content className="page-body min-w-0 w-full detail-page">
+        <MailWorkspace key={page.mail.view.slug} mail={page.mail} readerHtml={page.html} />
+      </div>
+    );
+  }
   return <DashboardContent ref={content} detail={page.shell.detail} html={page.html} />;
 }
 
@@ -76,7 +97,8 @@ function DashboardLayout() {
   const { initialShell, preferences, getLinkDestination, updateTitle } = rootRoute.useRouteContext();
   const page = useRouterState({ select: (state) => state.matches.at(-1)?.loaderData as DashboardPage | undefined });
   // Match the visible fallback, leaving fast requests and in-place refreshes alone.
-  const loading = useRouterState({ select: (state) => state.matches.at(-1)?.status === 'pending' });
+  const loading = useRouterState({ select: (state) => state.matches.at(-1)?.status === 'pending'
+    || (state.isLoading && state.location.href !== state.resolvedLocation?.href && state.location.pathname.split('/')[3] === 'inbox') });
   const [previousShell, setPreviousShell] = useState(initialShell);
 
   useEffect(() => {
