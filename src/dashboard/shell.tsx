@@ -1,7 +1,7 @@
 import { useEffect, useState, type MouseEventHandler, type ReactNode, type Ref } from 'react';
 import { cn } from 'cn';
 import {
-  ArrowUpRight, Boxes, Check, ChevronRight, ChevronsUpDown, CircleDot,
+  ArrowUpRight, BookOpen, Boxes, Check, ChevronRight, ChevronsUpDown, CircleDot,
   FileText, Globe2, Inbox, LayoutDashboard, ListChecks, ListFilter, LogOut,
   Menu, PanelLeft, Plus, Server, Settings, Users, Workflow,
 } from 'lucide-react';
@@ -11,10 +11,12 @@ import {
   DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 import { Sheet, SheetContent, SheetTitle } from './ui/sheet';
+import { QuickJump } from './quick-jump';
 
 export type Workspace = { slug: string; name: string; domain: string; logoUrl?: string | null };
 export type ShellProps = {
   email: string;
+  restricted?: boolean;
   workspaces: Workspace[];
   workspace?: Workspace;
   section: string;
@@ -55,13 +57,14 @@ export function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 
-function WorkspaceAvatar({ workspace, compact = false }: { workspace?: Workspace; compact?: boolean }) {
+export function WorkspaceAvatar({ workspace, compact = false }: { workspace?: Workspace; compact?: boolean }) {
   const [unavailableUrl, setUnavailableUrl] = useState<string>();
   const logoUrl = workspace?.logoUrl;
   return (
     <span aria-hidden="true" className={cn(
-      'grid shrink-0 place-items-center overflow-hidden border bg-muted font-semibold text-foreground',
-      compact ? 'size-6 rounded-md text-xs' : 'size-8 rounded-lg text-sm',
+      'grid shrink-0 place-items-center overflow-hidden font-semibold text-foreground',
+      compact ? 'size-5 rounded-[5px] text-[11px]' : 'size-8 rounded-md text-sm',
+      workspace ? ['bg-success-soft text-success', 'bg-accent', 'bg-warning-soft text-warning'][workspace.slug.charCodeAt(workspace.slug.length - 1) % 3] : 'bg-muted',
     )}>
       {logoUrl && logoUrl !== unavailableUrl ? (
         <img src={logoUrl} alt="" referrerPolicy="no-referrer" className="size-full bg-white object-contain" onError={() => setUnavailableUrl(logoUrl)} />
@@ -72,29 +75,20 @@ function WorkspaceAvatar({ workspace, compact = false }: { workspace?: Workspace
   );
 }
 
-function WorkspaceSwitcher({ workspace, workspaces, section, rail }: ShellProps & { rail: boolean }) {
+function WorkspaceSwitcher({ workspace, workspaces, section, restricted }: ShellProps) {
+  const name = workspace?.name ?? 'All projects';
+  if (restricted) return <span className="truncate font-medium">{name}</span>;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label="Switch workspace"
-        title={rail ? 'Switch workspace' : undefined}
-        className={cn(
-          'flex w-full items-center gap-2.5 rounded-xl border bg-background p-2 text-left outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
-          rail && 'justify-center border-transparent bg-transparent',
-        )}
+        className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <WorkspaceAvatar workspace={workspace} />
-        {!rail && (
-          <>
-            <span className="min-w-0 flex-1 leading-tight">
-              <span className="block truncate text-sm font-semibold">{workspace?.name ?? 'All projects'}</span>
-              <span className="mt-0.5 block truncate text-xs text-muted-foreground">{workspace?.domain ?? 'Workspace'}</span>
-            </span>
-            <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
-          </>
-        )}
+        <WorkspaceAvatar workspace={workspace} compact />
+        <span className="max-w-40 truncate">{name}</span>
+        <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent side={rail ? 'right' : 'bottom'} sideOffset={7} className="w-60">
+      <DropdownMenuContent side="bottom" align="start" sideOffset={7} className="w-60">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
           <DropdownMenuItem render={<a href="/" />} nativeButton={false} className="gap-2 px-2 py-2">
@@ -122,74 +116,76 @@ function WorkspaceSwitcher({ workspace, workspaces, section, rail }: ShellProps 
   );
 }
 
-function Sidebar(props: ShellProps & { rail: boolean }) {
-  const { workspace, section, email, rail } = props;
-  const nav = workspace ? links : links.slice(0, 1);
-  const global = { section: 'platform', label: 'Platform settings', icon: Server };
+const globalPages = [
+  { label: 'Overview', href: '/', icon: LayoutDashboard, section: 'overview' },
+  { label: 'New project', href: '/?view=new', icon: Plus, section: 'new' },
+  { label: 'Platform settings', href: '/?view=settings', icon: Server, section: 'platform' },
+];
+
+function Sidebar({ workspace, workspaces, section, email, rail, restricted }: ShellProps & { rail: boolean }) {
+  const row = cn(
+    'flex h-9 min-w-0 items-center gap-2.5 rounded-md text-[13px] text-foreground/85 outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-accent aria-[current=page]:font-medium aria-[current=page]:text-foreground',
+    rail ? 'justify-center' : 'px-2.5',
+  );
   const link = ({ section: target, label, icon: Icon }: typeof links[number], href: string) => (
-    <a
-      key={target}
-      href={href}
-      aria-current={section === target ? 'page' : undefined}
-      title={rail ? label : undefined}
-      aria-label={rail ? label : undefined}
-      className={cn(
-        'flex h-9 min-w-0 items-center gap-2.5 rounded-lg text-sm text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
-        rail ? 'justify-center' : 'px-2.5',
-        section === target && 'bg-accent font-medium text-foreground hover:bg-accent',
-      )}
-    >
-      <Icon className="size-4 shrink-0" strokeWidth={1.8} />{!rail && <span className="truncate">{label}</span>}
+    <a key={target} href={href} aria-current={section === target ? 'page' : undefined}
+      title={rail ? label : undefined} aria-label={rail ? label : undefined} className={row}>
+      <Icon className="size-4 shrink-0" strokeWidth={1.7} />{!rail && <span className="truncate">{label}</span>}
     </a>
   );
-
+  const group = (title: string, items: string[]) => (
+    <div>
+      {!rail && <p className="mb-1 px-2.5 text-xs text-muted-foreground">{title}</p>}
+      {items.map((key) => link(links.find(item => item.section === key)!, workspace ? projectPath(workspace.slug, key) : '/'))}
+    </div>
+  );
   return (
-    <nav aria-label="Main navigation" className={cn('flex h-full flex-col gap-5 overflow-y-auto py-4', rail ? 'px-2' : 'px-3')}>
-      <div className={cn('flex h-9 items-center', rail ? 'justify-center' : 'px-1.5')}><Brand compact={rail} /></div>
-      <div className="space-y-2.5">
-        <WorkspaceSwitcher {...props} />
-        <a
-          href="/?view=new"
-          title={rail ? 'New project' : undefined}
-          aria-label={rail ? 'New project' : undefined}
-          className={buttonVariants({ size: rail ? 'icon-lg' : 'lg', className: 'w-full' })}
-        >
-          <Plus />{!rail && 'New project'}
+    <nav aria-label="Main navigation" className={cn('flex h-full flex-col gap-5 overflow-y-auto py-4', rail ? 'px-2' : 'px-2.5')}>
+      {group('Workspace', workspace ? ['overview', 'inbox', 'contacts', 'messages'] : ['overview'])}
+      {workspace ? (
+        <>
+          {group('Automation', ['templates', 'sequences', 'events', 'topics'])}
+          {group('Settings', ['domains', 'settings'])}
+        </>
+      ) : (
+        <div>
+          {!rail && <p className="mb-1 flex justify-between px-2.5 text-xs text-muted-foreground">Projects <span>{workspaces.length}</span></p>}
+          {workspaces.map(item => (
+            <a key={item.slug} className={row} href={projectPath(item.slug)} aria-label={item.name} title={rail ? item.name : item.domain}>
+              <WorkspaceAvatar compact workspace={item} />
+              {!rail && <span className="truncate">{item.name}</span>}
+            </a>
+          ))}
+          {(!workspaces.length || section === 'new') && link(globalPages[1], globalPages[1].href)}
+        </div>
+      )}
+      <div className="mt-auto">
+        {!restricted && link(globalPages[2], globalPages[2].href)}
+        <a href="/llms.txt" target="_blank" rel="noreferrer" aria-label="Integration guide" title="Integration guide" className={row}>
+          <BookOpen className="size-4" />{!rail && <>Integration guide <ArrowUpRight className="ml-auto size-3.5 text-muted-foreground" /></>}
         </a>
-      </div>
-      <div className="space-y-1">
-        {!rail && <p className="pb-1 pl-2.5 text-xs font-semibold text-muted-foreground">{workspace ? 'Project' : 'Workspace'}</p>}
-        {nav.filter((item) => item.section !== 'domains' && item.section !== 'settings').map((item) => link(item, workspace ? projectPath(workspace.slug, item.section) : '/'))}
-      </div>
-      <div className="space-y-1">
-        {!rail && <p className="pb-1 pl-2.5 text-xs font-semibold text-muted-foreground">Settings</p>}
-        {workspace
-          ? nav.slice(-2).map((item) => link(item, projectPath(workspace.slug, item.section)))
-          : link(global, '/?view=settings')}
-      </div>
-      <div className="mt-auto space-y-2 border-t pt-3">
-        {!rail && (
-          <a href="/llms.txt" target="_blank" rel="noreferrer" className="flex items-center justify-between rounded-lg px-2.5 py-2 text-sm text-muted-foreground hover:bg-background/80 hover:text-foreground">
-            Integration guide <ArrowUpRight className="size-3.5" />
-          </a>
-        )}
-        <DropdownMenu>
-          <DropdownMenuTrigger aria-label="Account menu" className={cn('flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left outline-none hover:bg-background/80 focus-visible:ring-2 focus-visible:ring-ring', rail && 'justify-center px-0')}>
-            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground uppercase">{email.slice(0, 1)}</span>
-            {!rail && (
-              <>
-                <span className="min-w-0 flex-1 leading-tight"><span className="block truncate text-sm font-semibold">Your account</span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{email}</span></span>
-                <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
-              </>
-            )}
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side={rail ? 'right' : 'top'} className="w-56">
-            <DropdownMenuGroup><DropdownMenuLabel className="truncate">{email}</DropdownMenuLabel></DropdownMenuGroup>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem render={<a href="/?view=settings" />} nativeButton={false}><Settings /> Platform settings</DropdownMenuItem>
-            <DropdownMenuItem render={<button type="submit" form="sign-out" />} nativeButton><LogOut /> Sign out</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <div className="mt-2 border-t pt-3">
+          <DropdownMenu>
+            <DropdownMenuTrigger aria-label="Account menu" className={cn('flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring', rail && 'justify-center px-0')}>
+              <span className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-xs font-medium uppercase">{email.slice(0, 1)}</span>
+              {!rail && (
+                <>
+                  <span className="min-w-0 flex-1 leading-tight">
+                    <span className="block truncate text-[13px] font-medium">{restricted ? 'Project access' : 'Administrator'}</span>
+                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">{email}</span>
+                  </span>
+                  <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+                </>
+              )}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side={rail ? 'right' : 'top'} className="w-56">
+              <DropdownMenuGroup><DropdownMenuLabel className="truncate">{email}</DropdownMenuLabel></DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              {!restricted && <DropdownMenuItem render={<a href="/?view=settings" />} nativeButton={false}><Settings /> Platform settings</DropdownMenuItem>}
+              <DropdownMenuItem render={<button type="submit" form="sign-out" />} nativeButton><LogOut /> Sign out</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
     </nav>
   );
@@ -225,53 +221,72 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
     preferences?.setItem('mailroom.sidebar', rail ? 'full' : 'rail');
     setRail(!rail);
   }
-  const crumb = section === 'platform' ? 'Platform settings' : section === 'new' ? 'New project' : links.find((item) => item.section === section)?.label;
+  const crumb = [...links, ...globalPages].find(item => item.section === section)?.label;
+  const pages = workspace
+    ? [...links.map(item => ({ label: item.label, href: projectPath(workspace.slug, item.section) })),
+       ...(props.restricted ? [] : [{ label: 'All projects', href: '/' }, ...globalPages.slice(1)])]
+    : globalPages;
   return (
-    <div className="flex min-h-dvh bg-sidebar md:h-dvh md:overflow-hidden" onClick={onLinkClick}>
+    <div className="flex min-h-dvh flex-col bg-background md:h-dvh md:overflow-hidden" onClick={onLinkClick}>
       <a href="#main" className="sr-only z-50 focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:rounded-lg focus:bg-background focus:p-2">Skip to content</a>
-      <aside className={cn('hidden shrink-0 transition-[width] motion-reduce:transition-none md:block', rail ? 'w-[4.25rem]' : 'w-[15rem]')}>
-        <Sidebar {...props} rail={rail} />
-      </aside>
       <Sheet open={menu} onOpenChange={setMenu}>
-        <SheetContent side="left" className="w-72 bg-sidebar p-0">
+        <SheetContent side="left" className="w-72 gap-0 bg-sidebar p-0">
           <SheetTitle className="sr-only">Mailroom navigation</SheetTitle>
+          <div className="flex h-13 shrink-0 items-center border-b px-4"><Brand /></div>
+          {workspace && <div className="flex min-w-0 border-b px-2.5 py-2"><WorkspaceSwitcher {...props} /></div>}
           <Sidebar {...props} rail={false} />
         </SheetContent>
       </Sheet>
       <form id="sign-out" action="/logout" method="post" hidden />
-      <div className="flex min-w-0 flex-1 md:py-2 md:pr-2">
-        <div className="dashboard-surface flex min-h-0 min-w-0 flex-1 flex-col bg-background md:overflow-hidden md:rounded-xl md:border">
-          <header className={cn('sticky top-0 z-20 flex shrink-0 items-center gap-x-3 gap-y-2 border-b bg-background/95 px-3 backdrop-blur sm:px-4',
-            detailHeader?.actionsHtml ? 'min-h-13 flex-wrap py-2' : 'h-13')}>
-            <Button className="md:hidden" variant="ghost" size="icon-sm" aria-label="Open menu" onClick={() => setMenu(true)}><Menu /></Button>
-            <Button className="hidden text-muted-foreground md:inline-flex" variant="ghost" size="icon-sm" aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'} onClick={toggleRail}><PanelLeft /></Button>
-            <span className="h-4 w-px bg-border" aria-hidden="true" />
-            <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-              <a href={workspace ? projectPath(workspace.slug) : '/'} className={cn('truncate text-muted-foreground hover:text-foreground', detailHeader?.back && 'hidden lg:inline')}>{workspace?.name ?? 'Workspace'}</a>
-              <ChevronRight aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground/60', detailHeader?.back && 'hidden lg:block')} />
-              {detailHeader?.back && (
-                <>
-                  <a href={detailHeader.back.href} aria-label={detailHeader.back.label} className="shrink-0 text-muted-foreground hover:text-foreground">{crumb}</a>
-                  <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/60" />
-                </>
-              )}
-              {detailHeader
-                ? <h1 aria-current="page" className="min-w-0 text-sm leading-tight font-medium wrap-anywhere sm:truncate" title={detailHeader.title}>{detailHeader.title}</h1>
-                : <span aria-current="page" className="shrink-0 font-medium">{crumb}</span>}
-            </nav>
-            {detailHeader?.actionsHtml && (
-              <div
-                data-header-actions
-                inert={loading || undefined}
-                className={cn('ml-auto flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto', loading && 'invisible')}
-                dangerouslySetInnerHTML={{ __html: detailHeader.actionsHtml }}
-              />
-            )}
-            <span className="sr-only" role="status" data-route-status>{loading ? 'Loading page…' : ''}</span>
-            <div className="absolute inset-x-0 bottom-0 h-0.5 bg-muted" data-route-progress aria-hidden="true" hidden={!loading}>
-              <div className="h-full w-1/3 rounded-full bg-primary motion-safe:animate-pulse" />
-            </div>
-          </header>
+      <header className={cn('sticky top-0 z-20 flex min-w-0 shrink-0 items-center gap-x-2 gap-y-2 border-b bg-background px-3 sm:px-4',
+        detailHeader?.actionsHtml ? 'min-h-14 flex-wrap py-2' : 'h-14')}>
+        <Button className="md:hidden" variant="ghost" size="icon-sm" aria-label="Open menu" onClick={() => setMenu(true)}><Menu /></Button>
+        <div className="hidden shrink-0 items-center gap-2.5 md:flex">
+          <Button className="text-muted-foreground" variant="ghost" size="icon-sm" aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'} onClick={toggleRail}><PanelLeft /></Button>
+          <div className="flex items-center [&_img]:w-[7.25rem]"><Brand /></div>
+          <span className="text-muted-foreground/60" aria-hidden="true">/</span>
+        </div>
+        <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
+          <div className={cn('flex min-w-0 items-center gap-2', detailHeader && 'hidden lg:flex')}>
+            <WorkspaceSwitcher {...props} />
+            <span className="mr-1 text-muted-foreground/60" aria-hidden="true">/</span>
+          </div>
+          {detailHeader?.back && (
+            <>
+              <a href={detailHeader.back.href} aria-label={detailHeader.back.label} className="shrink-0 text-muted-foreground hover:text-foreground">{crumb}</a>
+              <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/60" />
+            </>
+          )}
+          {detailHeader
+            ? <h1 aria-current="page" className="min-w-0 truncate font-medium" title={detailHeader.title}>{detailHeader.title}</h1>
+            : <span aria-current="page" className="shrink-0 font-medium">{crumb}</span>}
+        </nav>
+        {!detailHeader && <>
+          <QuickJump workspaces={props.workspaces} workspace={workspace} pages={pages} />
+          {!props.restricted && section !== 'new' && (
+            <a href="/?view=new" aria-label="New project" className={buttonVariants({className: 'h-8 w-8 rounded-md sm:w-auto'})}>
+              <Plus className="size-4" /><span className="hidden sm:inline">New project</span>
+            </a>
+          )}
+        </>}
+        {detailHeader?.actionsHtml && (
+          <div
+            data-header-actions
+            inert={loading || undefined}
+            className={cn('ml-auto flex flex-wrap items-center justify-end gap-2', detailHeader.back && 'w-full sm:w-auto', loading && 'invisible')}
+            dangerouslySetInnerHTML={{ __html: detailHeader.actionsHtml }}
+          />
+        )}
+        <span className="sr-only" role="status" data-route-status>{loading ? 'Loading page…' : ''}</span>
+        <div className="absolute inset-x-0 bottom-0 h-0.5 bg-muted" data-route-progress aria-hidden="true" hidden={!loading}>
+          <div className="h-full w-1/3 rounded-full bg-primary motion-safe:animate-pulse" />
+        </div>
+      </header>
+      <div className="flex min-h-0 min-w-0 flex-1">
+        <aside className={cn('hidden shrink-0 border-r bg-sidebar transition-[width] motion-reduce:transition-none md:block', rail ? 'w-[3.75rem]' : 'w-[13.5rem]')}>
+          <Sidebar {...props} rail={rail} />
+        </aside>
+        <div className="dashboard-surface flex min-h-0 min-w-0 flex-1 flex-col md:overflow-hidden">
           <main id="main" className="min-w-0 flex-1 md:overflow-y-auto" aria-busy={loading || undefined}>
             <div className="contents" hidden={loading}>{children}</div>
             <div data-route-skeleton aria-hidden="true" hidden={!loading} className="mx-auto w-full max-w-[86rem] px-4 py-6 sm:px-6 sm:py-7 lg:px-8">

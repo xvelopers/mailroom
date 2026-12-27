@@ -13,16 +13,16 @@ import { NativeSelect } from './ui/native-select';
 export function BrowserAlerts({ slug, publicKey }: { slug: string; publicKey?: string }) {
   return (
     <DetailBlock title="Browser notifications" icon={Bell}>
-      <p className="text-sm leading-relaxed">Get an alert when new mail arrives, even with this tab closed. The sender, subject and message stay private.</p>
+      <p className="max-w-prose text-[13px] leading-5 text-muted-foreground">Get alerts for new mail even when this tab is closed. Alerts hide the sender, subject and message.</p>
       {publicKey ? (
-        <div className="space-y-3" data-inbox-push data-url={inboxPath(slug) + '/push'} data-key={publicKey}>
-          <Button type="button" disabled data-push-toggle aria-describedby="push-status">
+        <div className="grid justify-items-start gap-2.5" data-inbox-push data-url={inboxPath(slug) + '/push'} data-key={publicKey}>
+          <Button type="button" variant="outline" size="sm" disabled data-push-toggle aria-describedby="push-status">
             <Bell aria-hidden="true" /><span data-push-label>Checking…</span>
           </Button>
-          <p id="push-status" data-push-status role="status" className="text-xs leading-relaxed text-muted-foreground">Checking notification settings…</p>
-          <p className="text-xs leading-relaxed text-muted-foreground">Alerts stop when you sign out or your session expires.</p>
+          <p id="push-status" data-push-status role="status" className="text-xs leading-5">Checking notification settings…</p>
+          <p className="border-t pt-2.5 text-xs leading-5 text-muted-foreground">Alerts stop when you sign out or your session expires.</p>
         </div>
-      ) : <Alert>Ask your administrator to configure Web Push for this installation.</Alert>}
+      ) : <Alert role="note" className="bg-background text-xs leading-5">Ask your administrator to set up Web Push to enable notifications.</Alert>}
     </DetailBlock>
   );
 }
@@ -41,26 +41,27 @@ export function ForwardingSettings({ product, mailboxes, rules, ready }: {
   const base = inboxPath(product.slug) + '/forwarding';
   return (
     <DetailBlock title="Automatic forwarding" icon={Forward}>
-      <p className="text-sm leading-relaxed">Forward a copy of each new message, including attachments. The original stays in Mailroom. Spam is excluded.</p>
+      <p className="max-w-prose text-[13px] leading-5 text-muted-foreground">Send a copy of new mail, including attachments, to a verified address. Mailroom keeps the original and skips spam.</p>
       {rules.length > 0 && (
-        <ul className="divide-y rounded-lg border">
+        <ul aria-label="Forwarding addresses" className="divide-y border-y">
           {rules.map((r) => (
-            <li className="flex flex-wrap items-center gap-3 p-3" key={r.mailbox + ':' + r.destination}>
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm wrap-anywhere">
-                  <span>{r.mailbox}@{product.domain}</span>
+            <li className="flex flex-wrap items-center gap-3 py-3" key={r.mailbox + ':' + r.destination}>
+              <div className="min-w-0 flex-1 basis-44 space-y-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-5 wrap-anywhere">
+                  <span className="text-muted-foreground">{r.mailbox}@{product.domain}</span>
                   <ArrowRight className="size-3.5 text-muted-foreground" aria-label="forwards to" />
                   <span className="font-medium">{r.destination}</span>
                 </div>
                 <p className={r.last_status === 'failed' || r.last_status === 'relay_upgrade' ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
+                  {r.last_status === 'forwarded' && <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-success align-middle" />}
                   {r.last_status ? deliveryStatus[r.last_status] : 'Waiting for the first message'}
-                  {r.last_at && <time dateTime={new Date(r.last_at).toISOString()}> · {ago(r.last_at)}</time>}
+                  {r.last_at && <time dateTime={new Date(r.last_at).toISOString()} title={new Date(r.last_at).toUTCString()}> · {ago(r.last_at)}</time>}
                 </p>
               </div>
               <form action={base + '/remove'} method="post" data-confirm={`Stop forwarding mail from ${r.mailbox}@${product.domain} to ${r.destination}?`}>
                 <input type="hidden" name="mailbox" value={r.mailbox} />
                 <input type="hidden" name="destination" value={r.destination} />
-                <Button type="submit" variant="outline" size="sm">Remove</Button>
+                <Button type="submit" variant="outline" size="sm" aria-label={`Remove forwarding to ${r.destination} from ${r.mailbox}@${product.domain}`}>Remove</Button>
               </form>
             </li>
           ))}
@@ -69,8 +70,8 @@ export function ForwardingSettings({ product, mailboxes, rules, ready }: {
       {!ready || !mailboxes.length ? (
         <p className="text-sm text-muted-foreground"><a className="underline underline-offset-4" href={inboxPath(product.slug)}>Finish inbox setup</a> and add an address to start forwarding.</p>
       ) : (
-        <form action={base} method="post" className="grid gap-4 pt-1" data-confirm="Forward all new non-spam messages and attachments from this mailbox to the selected recipient?">
-          <div className="grid gap-3 xl:grid-cols-2">
+        <form action={base} method="post" className="grid gap-3 pt-1" data-confirm="Forward all new non-spam messages and attachments from this mailbox to the selected recipient?">
+          <div className="detail-form-grid">
             <Field>
               <FieldLabel htmlFor="forward-mailbox">From mailbox</FieldLabel>
               <NativeSelect id="forward-mailbox" name="mailbox" required>

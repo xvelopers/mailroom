@@ -181,6 +181,7 @@ async function Page(c: C, title: string, nav: ReturnType<typeof productNav> | { 
     title,
     shell: {
       email: c.get('email'),
+      restricted: Boolean(c.get('productId')),
       section: nav?.section ?? 'overview',
       workspace,
       workspaces,
@@ -342,8 +343,8 @@ dash.get('/', async (c) => {
       .all<{ product_id: string; identities: number; verified: number }>(),
   ]);
   const sending = new Map(identities.results.map((item) => [item.product_id, item]));
-  const projects = products.map(({ id, slug, name, domain }) => ({
-    slug, name, domain, verified: sending.get(id)?.verified ?? 0, identities: sending.get(id)?.identities ?? 0,
+  const projects = products.map(({ id, slug, name, domain, sender_logo_url }) => ({
+    slug, name, domain, logoUrl: sender_logo_url, verified: sending.get(id)?.verified ?? 0, identities: sending.get(id)?.identities ?? 0,
   }));
   return Page(c, 'Overview', undefined, <ActivityRegion initial={activity} projects={projects} />, { products });
 });
@@ -457,7 +458,7 @@ dash.get('/p/:slug', async (c) => {
     const ids = status.product.sending_domains;
     return Page(c, p.name, productNav(p, 'overview'), (
       <>
-        <ActivityRegion workspace={{ slug: p.slug, name: p.name, domain: p.domain }} initial={activity} projects={[{
+        <ActivityRegion restricted={Boolean(c.get('productId'))} workspace={{ slug: p.slug, name: p.name, domain: p.domain }} initial={activity} projects={[{
           slug: p.slug, name: p.name, domain: p.domain,
           identities: ids.length, verified: ids.filter((item) => item.verified).length,
           checklist: status.checklist.map(({ check, ok }) => ({ check, ok })),
@@ -2037,7 +2038,7 @@ dash.get('/p/:slug/inbox', async (c) => {
       </>
     ),
     children: (
-      <div className="space-y-3" data-inbox-live={`${projectPath(p.slug, 'inbox')}?stamp=1`} data-stamp={stamp}>
+      <div data-inbox-live={`${projectPath(p.slug, 'inbox')}?stamp=1`} data-stamp={stamp}>
         <InboxTabs slug={p.slug} status={status} mailbox={mailbox} counts={counts} />
         <InboxTable rows={rows} slug={p.slug} empty={empty} />
       </div>
