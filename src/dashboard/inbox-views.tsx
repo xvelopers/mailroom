@@ -40,7 +40,7 @@ export function ReplyComposer({ action, target, region, sender }: {
           {target.to !== sender && <Alert>Check the recipient. This message uses a different Reply-To address.</Alert>}
           <Field>
             <FieldLabel htmlFor="reply-body">Your reply</FieldLabel>
-            <Textarea name="body" id="reply-body" required disabled={!target.token} maxLength={MAX_REPLY_LENGTH} rows={5} className="p-3" placeholder="Write a reply…" />
+            <Textarea name="body" id="reply-body" required disabled={!target.token} maxLength={MAX_REPLY_LENGTH} rows={5} className="p-3 dark:bg-background" placeholder="Write a reply…" />
           </Field>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="min-w-44 flex-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
@@ -83,7 +83,7 @@ export function InboxTabs({ slug, status, mailbox, counts }: {
     { status: 'spam', label: 'Spam' },
   ];
   return (
-    <nav aria-label="Folders" className="flex items-center gap-4 overflow-x-auto border-b bg-background px-4 sm:gap-6 sm:px-5">
+    <nav aria-label="Folders" className="flex items-center gap-4 overflow-x-auto border-b bg-background px-4 sm:gap-6 sm:px-5 dark:bg-card">
       {tabs.map((tab) => {
         const current = tab.status === status;
         const { unread, total } = counts[tab.status];
@@ -102,7 +102,7 @@ export function InboxTabs({ slug, status, mailbox, counts }: {
           >
             {tab.label}
             {total > 0 && (
-              <Badge className={cn('min-w-5 justify-center rounded-md px-1.5 py-0.5 text-[11px] leading-4 tabular-nums', unread > 0 && 'bg-primary text-primary-foreground')}>
+              <Badge className={cn('min-w-5 justify-center rounded-md px-1.5 py-0.5 text-[11px] leading-4 tabular-nums', unread > 0 && 'bg-primary text-primary-foreground dark:bg-foreground/20 dark:text-foreground')}>
                 {unread || total}<span className="sr-only">{unread ? ' unread' : ' total'}</span>
               </Badge>
             )}
@@ -126,7 +126,7 @@ export function InboxTable({ rows, slug, empty }: { rows: InboundMessage[]; slug
     );
   }
   return (
-    <ul aria-label="Messages" className="divide-y border-b bg-background">
+    <ul aria-label="Messages" className="divide-y">
       {rows.map((m) => {
         const Envelope = m.read_at ? MailOpen : Mail;
         const received = new Date(m.received_at);
@@ -135,13 +135,13 @@ export function InboxTable({ rows, slug, empty }: { rows: InboundMessage[]; slug
           <li key={m.id}>
             <a
               href={messagePath(slug, m.id)}
-              className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 px-4 py-3 text-foreground transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-5"
+              className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 px-4 py-3 text-foreground transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-5 dark:hover:bg-foreground/5 dark:focus-visible:bg-foreground/5"
             >
               <span className={cn('relative mt-0.5 grid size-8 place-items-center rounded-lg bg-muted', m.read_at && 'text-muted-foreground')}>
                 <Envelope aria-hidden="true" className="size-4" />
                 {!m.read_at && (
                   <>
-                    <span className="absolute -end-0.5 -top-0.5 size-2.5 rounded-full border-2 border-background bg-primary" />
+                    <span className="absolute -end-0.5 -top-0.5 size-2.5 rounded-full border-2 border-background bg-primary dark:border-card dark:bg-foreground" />
                     <span className="sr-only">Unread</span>
                   </>
                 )}

@@ -45,7 +45,7 @@ function ActivityContent({ initial, projects, workspace, restricted }: ActivityP
     <>
       <ActivityHeader activity={data} workspace={workspace} projects={projects} restricted={restricted} period={period} onPeriodChange={setPeriod} />
       {isError && <Alert className="mb-4 border-destructive/20 bg-destructive/5 text-destructive">Could not refresh activity. The panel shows the last available results.</Alert>}
-      <div aria-busy={isPlaceholderData}>
+      <div className="card-grid" aria-busy={isPlaceholderData}>
         <DeliveryActivity activity={data} projects={projects} workspace={workspace} />
       </div>
     </>
@@ -86,7 +86,7 @@ function ActivityHeader({ workspace, activity, projects, restricted, period, onP
                 onPeriodChange(days);
               }}
               className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }),
-                'h-7 rounded-none px-3 text-xs focus-visible:ring-inset', period === days ? 'bg-accent' : 'text-muted-foreground')}>
+                'h-7 rounded-none px-3 text-xs focus-visible:ring-inset', period === days ? 'bg-accent dark:bg-foreground/12 dark:text-foreground' : 'text-muted-foreground')}>
               {days} days
             </a>
           ))}
@@ -109,16 +109,16 @@ function DeliveryActivity({ activity, projects, workspace }: { activity: Activit
   ];
   return (
     <>
-      <dl className="grid grid-cols-2 border-b @min-[49rem]/detail:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-4 @min-[49rem]/detail:grid-cols-4">
         {metrics.map(({ title, value, note }) => (
-          <div key={title} className="border-r px-4 py-4 last:border-r-0 sm:px-6 @max-[49rem]/detail:even:border-r-0 @max-[49rem]/detail:[&:nth-child(-n+2)]:border-b">
+          <div key={title} className="min-w-0 rounded-xl border bg-card p-4 sm:px-6">
             <dt className="text-[13px] text-muted-foreground">{title}</dt>
             <dd className="mt-1 text-2xl leading-tight font-medium tracking-tight tabular-nums">{value}</dd>
             <dd className="mt-1 text-xs text-muted-foreground">{note}</dd>
           </div>
         ))}
       </dl>
-      <div className="grid grid-cols-1 border-b @min-[49rem]/detail:grid-cols-[minmax(0,1.8fr)_minmax(19rem,1fr)]">
+      <div className="grid grid-cols-1 gap-4 @min-[49rem]/detail:grid-cols-[minmax(0,1.8fr)_minmax(19rem,1fr)]">
         <Volume activity={activity} />
         {workspace ? <ProjectLinks workspace={workspace} project={projects[0]} /> : <ProjectList projects={projects} />}
       </div>
@@ -127,7 +127,7 @@ function DeliveryActivity({ activity, projects, workspace }: { activity: Activit
   );
 }
 
-const panel = 'rounded-none border-0 p-0';
+const panel = 'overflow-clip p-0';
 const panelHeader = 'flex min-h-13 flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-6';
 const panelTitle = 'mb-0 text-sm font-medium tracking-normal';
 
@@ -140,12 +140,12 @@ function Volume({ activity }: { activity: ActivityData }) {
   const streams = [
     { key: 'auth', title: 'Auth', color: 'text-chart-1' },
     { key: 'updates', title: 'Updates', color: 'text-chart-2' },
-    { key: 'reply', title: 'Replies', color: 'text-amber-600' },
+    { key: 'reply', title: 'Replies', color: 'text-amber-600 dark:text-warning' },
   ] as const;
   const visible = hasReplies ? streams : streams.slice(0, 2);
   const week = activity.period === 7;
   return (
-    <Card className={cn(panel, 'border-b @min-[49rem]/detail:border-r @min-[49rem]/detail:border-b-0')}>
+    <Card className={panel}>
       <div className={panelHeader}>
         <div className="flex items-center gap-2">
           <CardTitle className={panelTitle}>Email volume</CardTitle>
@@ -193,7 +193,7 @@ function Volume({ activity }: { activity: ActivityData }) {
                     </span>
                   </button>
                   {day.date === selected && (
-                    <div aria-hidden="true" className={cn('pointer-events-none absolute top-0 z-10 w-32 rounded-lg border bg-background px-3 py-2 text-xs tabular-nums',
+                    <div aria-hidden="true" className={cn('pointer-events-none absolute top-0 z-10 w-32 rounded-lg border bg-background px-3 py-2 text-xs tabular-nums dark:border-input dark:bg-popover dark:text-popover-foreground',
                       i < activity.period / 2 ? 'left-0' : 'right-0')}>
                       <p className="mb-1 flex justify-between font-semibold">{dateLabel.format(day.date)}<span>{number.format(total)}</span></p>
                       {visible.map(({ key, title }) => <p key={key} className="flex justify-between leading-5 text-muted-foreground">{title}<span>{number.format(day[key])}</span></p>)}
@@ -264,7 +264,7 @@ function ProjectLinks({ workspace, project }: { workspace: Workspace; project?: 
       </div>
       <div className="px-4 py-4 sm:px-6">
         {checks.length > 0 && <div className="mb-3 flex gap-1" aria-hidden="true">
-          {checks.map(item => <span key={item.check} className={cn('h-1 flex-1 rounded-full', item.ok ? 'bg-chart-2' : 'bg-accent')} />)}
+          {checks.map(item => <span key={item.check} className={cn('h-1 flex-1 rounded-full', item.ok ? 'bg-chart-2' : 'bg-accent dark:bg-foreground/15')} />)}
         </div>}
         <a className="block text-[13px] hover:underline" href={projectPath(workspace.slug, 'domains') + '#checklist'}>
           {pending[0] ? 'Next check · ' + pending[0].check : 'View sending checklist'} →

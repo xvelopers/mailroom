@@ -498,7 +498,7 @@ dash.get('/p/:slug', async (c) => {
       <>
         <PageHeading title="Project settings">Manage Cloudflare, sender preferences, sign-in links, and API keys.</PageHeading>
         <div className="settings-panels">
-          <div className="min-w-0 divide-y">
+          <div className="min-w-0 space-y-4">
             {!c.get('productId') && (
               <Card>
                 <form id="domain" method="post" action={`/p/${p.slug}/domain`} className="space-y-4"
@@ -1550,13 +1550,13 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
     ),
     children: (
       <>
-        <section className="detail-section" aria-labelledby="sequence-flow-title" data-sequence-flow={JSON.stringify(flow)}>
+        <Card aria-labelledby="sequence-flow-title" data-sequence-flow={JSON.stringify(flow)}>
           <SequenceFlow {...flow} />
-        </section>
-        <section className="detail-section bg-muted/55" aria-labelledby="recent-enrollments-title">
+        </Card>
+        <Card aria-labelledby="recent-enrollments-title">
           <CardTitle id="recent-enrollments-title" icon={History}>Recent enrollments</CardTitle>
           <EnrollmentsTable rows={recent} trigger={s.trigger_event} />
-        </section>
+        </Card>
       </>
     ),
   });
@@ -2047,10 +2047,10 @@ dash.get('/p/:slug/inbox', async (c) => {
       </>
     ),
     children: (
-      <div data-inbox-live={`${projectPath(p.slug, 'inbox')}?stamp=1`} data-stamp={stamp}>
+      <Card className="overflow-clip p-0" data-inbox-live={`${projectPath(p.slug, 'inbox')}?stamp=1`} data-stamp={stamp}>
         <InboxTabs slug={p.slug} status={status} mailbox={mailbox} counts={counts} />
         <InboxTable rows={rows} slug={p.slug} empty={empty} />
-      </div>
+      </Card>
     ),
   });
 });
@@ -2242,14 +2242,20 @@ dash.get('/p/:slug/inbox/:id', async (c) => {
           {!images && hasRemoteImages(email) && (
             <p className="text-xs leading-relaxed text-muted-foreground">Remote images are blocked so the sender can't tell you opened this. <a className={inlineLink} href={`${self}?images=1`}>Show images</a></p>
           )}
-          <iframe
-            title="Message body"
-            data-mail-frame
-            sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-            referrerPolicy="no-referrer"
-            srcDoc={mailDocument(email, images)}
-            className="block min-h-64 w-full rounded-md border bg-white"
-          />
+          {email.html == null ? (
+            <div className="rounded-lg border bg-background p-4 leading-relaxed whitespace-pre-wrap wrap-anywhere" dir="auto">
+              {email.text}
+            </div>
+          ) : (
+            <iframe
+              title="Message body"
+              data-mail-frame
+              sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+              referrerPolicy="no-referrer"
+              srcDoc={mailDocument(email, images)}
+              className="block min-h-64 w-full rounded-lg border bg-white"
+            />
+          )}
         </DetailBlock>
         {conversation.length > 1 && (
           <DetailBlock title={`Conversation (${conversation.length})`} icon={MessagesSquare}>

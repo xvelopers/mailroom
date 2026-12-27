@@ -21,7 +21,14 @@ export function Layout({ title, children, dashboard }: { title: string; children
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex" />
-        <meta name="theme-color" content="#fafafa" />
+        <meta name="theme-color" content="#ffffff" />
+        {/* Apply the saved palette before the stylesheet and React load. */}
+        <script dangerouslySetInnerHTML={{ __html: `try {
+          if (localStorage.getItem('mailroom.theme') === 'dark') {
+            document.documentElement.classList.add('dark');
+            document.querySelector('meta[name="theme-color"]').content = '#141414';
+          }
+        } catch {}` }} />
         <title>{`${title} · Mailroom`}</title>
         <link rel="icon" href="/assets/mailroom.svg" />
         {dashboard && <link rel="manifest" href="/assets/inbox.webmanifest" />}

@@ -9,6 +9,40 @@ import './styles.css';
 
 bindPageInteractions();
 
+function readPreference(key: string) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+function savePreference(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* Storage may be disabled. */ }
+}
+
+function applyTheme(dark: boolean) {
+  document.documentElement.classList.toggle('dark', dark);
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (meta) meta.content = dark ? '#141414' : '#ffffff';
+}
+
+const preferences = {
+  isRail: () => readPreference('mailroom.sidebar') === 'rail',
+  setRail: (rail: boolean) => savePreference('mailroom.sidebar', rail ? 'rail' : 'full'),
+  isDark: () => document.documentElement.classList.contains('dark'),
+  setDark(dark: boolean) {
+    applyTheme(dark);
+    savePreference('mailroom.theme', dark ? 'dark' : 'light');
+  },
+  onThemeChange(update: (dark: boolean) => void) {
+    const sync = (event: StorageEvent) => {
+      if (event.key !== 'mailroom.theme' && event.key !== null) return;
+      const dark = readPreference('mailroom.theme') === 'dark';
+      applyTheme(dark);
+      update(dark);
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  },
+};
+
 function getLinkDestination(event: MouseEvent<HTMLDivElement>) {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
@@ -35,7 +69,7 @@ if (dashboard && content && dashboard.dataset.shell && dashboard.dataset.title) 
     mountPage: mountDashboardPage,
     updateTitle: (title) => { document.title = `${title} · Mailroom`; },
     getLinkDestination,
-    preferences: window.localStorage,
+    preferences,
     loadPage: async (href, signal) => {
       const url = new URL(href, location.origin);
       if (initialPage && url.pathname + url.search === initialPath) {

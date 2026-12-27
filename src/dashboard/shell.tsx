@@ -3,17 +3,24 @@ import { cn } from 'cn';
 import {
   ArrowUpRight, BookOpen, Boxes, Check, ChevronRight, ChevronsUpDown, CircleDot,
   FileText, Globe2, Inbox, LayoutDashboard, ListChecks, ListFilter, LogOut,
-  Menu, PanelLeft, Plus, Server, Settings, Users, Workflow,
+  Menu, Moon, PanelLeft, Plus, Server, Settings, Users, Workflow,
 } from 'lucide-react';
 import { Button, buttonVariants } from './ui/button';
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
+  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
   DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 import { Sheet, SheetContent, SheetTitle } from './ui/sheet';
 import { QuickJump } from './quick-jump';
 
 export type Workspace = { slug: string; name: string; domain: string; logoUrl?: string | null };
+export type DashboardPreferences = {
+  isRail(): boolean;
+  setRail(rail: boolean): void;
+  isDark(): boolean;
+  setDark(dark: boolean): void;
+  onThemeChange(update: (dark: boolean) => void): () => void;
+};
 export type ShellProps = {
   email: string;
   restricted?: boolean;
@@ -50,6 +57,7 @@ export function Brand({ compact = false }: { compact?: boolean }) {
       <img
         src={compact ? '/assets/mailroom.svg' : '/assets/mailroom-logo.svg'}
         alt="Mailroom"
+        className="dark:invert"
         width={compact ? 32 : 144}
         height={32}
       />
@@ -122,7 +130,11 @@ const globalPages = [
   { label: 'Platform settings', href: '/?view=settings', icon: Server, section: 'platform' },
 ];
 
-function Sidebar({ workspace, workspaces, section, email, rail, restricted }: ShellProps & { rail: boolean }) {
+function Sidebar({ workspace, workspaces, section, email, rail, restricted, dark, onDarkChange }: ShellProps & {
+  rail: boolean;
+  dark: boolean;
+  onDarkChange: (dark: boolean) => void;
+}) {
   const row = cn(
     'flex h-9 min-w-0 items-center gap-2.5 rounded-md text-[13px] text-foreground/85 outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-accent aria-[current=page]:font-medium aria-[current=page]:text-foreground',
     rail ? 'justify-center' : 'px-2.5',
@@ -182,6 +194,10 @@ function Sidebar({ workspace, workspaces, section, email, rail, restricted }: Sh
               <DropdownMenuGroup><DropdownMenuLabel className="truncate">{email}</DropdownMenuLabel></DropdownMenuGroup>
               <DropdownMenuSeparator />
               {!restricted && <DropdownMenuItem render={<a href="/?view=settings" />} nativeButton={false}><Settings /> Platform settings</DropdownMenuItem>}
+              <DropdownMenuCheckboxItem checked={dark} onCheckedChange={onDarkChange} closeOnClick={false}>
+                <Moon aria-hidden="true" /> Dark theme
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem render={<button type="submit" form="sign-out" />} nativeButton><LogOut /> Sign out</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -206,19 +222,27 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
   children: ReactNode;
   loading?: boolean;
   onLinkClick?: MouseEventHandler<HTMLDivElement>;
-  preferences?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
+  preferences?: DashboardPreferences;
 }) {
   const [rail, setRail] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [dark, setDark] = useState(false);
   useEffect(() => {
-    setRail(preferences?.getItem('mailroom.sidebar') === 'rail');
+    if (!preferences) return;
+    setRail(preferences.isRail());
+    setDark(preferences.isDark());
+    return preferences.onThemeChange(setDark);
   }, [preferences]);
+  function onDarkChange(value: boolean) {
+    preferences?.setDark(value);
+    setDark(value);
+  }
   const { workspace, section, detailHeader } = props;
   useEffect(() => {
     setMenu(false);
   }, [loading, section, workspace?.slug]);
   function toggleRail() {
-    preferences?.setItem('mailroom.sidebar', rail ? 'full' : 'rail');
+    preferences?.setRail(!rail);
     setRail(!rail);
   }
   const crumb = [...links, ...globalPages].find(item => item.section === section)?.label;
@@ -234,7 +258,7 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
           <SheetTitle className="sr-only">Mailroom navigation</SheetTitle>
           <div className="flex h-13 shrink-0 items-center border-b px-4"><Brand /></div>
           {workspace && <div className="flex min-w-0 border-b px-2.5 py-2"><WorkspaceSwitcher {...props} /></div>}
-          <Sidebar {...props} rail={false} />
+          <Sidebar {...props} rail={false} dark={dark} onDarkChange={onDarkChange} />
         </SheetContent>
       </Sheet>
       <form id="sign-out" action="/logout" method="post" hidden />
@@ -284,34 +308,11 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
       </header>
       <div className="flex min-h-0 min-w-0 flex-1">
         <aside className={cn('hidden shrink-0 border-r bg-sidebar transition-[width] motion-reduce:transition-none md:block', rail ? 'w-[3.75rem]' : 'w-[13.5rem]')}>
-          <Sidebar {...props} rail={rail} />
+          <Sidebar {...props} rail={rail} dark={dark} onDarkChange={onDarkChange} />
         </aside>
         <div className="dashboard-surface flex min-h-0 min-w-0 flex-1 flex-col md:overflow-hidden">
           <main id="main" className="min-w-0 flex-1 md:overflow-y-auto" aria-busy={loading || undefined}>
-            <div className="contents" hidden={loading}>{children}</div>
-            <div data-route-skeleton aria-hidden="true" hidden={!loading} className="w-full">
-              <div className="motion-safe:animate-pulse">
-                <div className="section-header">
-                  <div className="min-w-0">
-                    <div className="h-7 w-40 max-w-full rounded-lg bg-muted" />
-                    <div className="mt-2 h-3.5 w-72 max-w-full rounded bg-muted" />
-                  </div>
-                </div>
-                <div className="min-w-0 overflow-hidden border-b">
-                  <div className="flex items-center justify-between gap-6 border-b bg-muted/40 px-4 py-4 sm:px-6">
-                    <div className="h-4 w-28 rounded bg-secondary" />
-                    <div className="h-7 w-20 rounded-lg bg-secondary" />
-                  </div>
-                  {[0, 1, 2, 3].map((row) => (
-                    <div key={row} className="grid grid-cols-2 items-center gap-6 border-b px-4 py-5 last:border-0 sm:grid-cols-3 sm:px-6">
-                      <div className="h-3.5 w-3/4 rounded bg-muted" />
-                      <div className="hidden h-3.5 w-2/3 rounded bg-muted sm:block" />
-                      <div className="h-3.5 w-1/2 justify-self-end rounded bg-muted" />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
+            {children}
           </main>
         </div>
       </div>

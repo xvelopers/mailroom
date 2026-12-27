@@ -4,6 +4,8 @@
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   color-scheme: light;
   --radius: 0.625rem;
@@ -28,6 +30,31 @@
   --success-soft: #e2f8f0;
   --warning: #8e5410;
   --warning-soft: #fff5e5;
+}
+
+:root.dark {
+  color-scheme: dark;
+  --background: #141414;
+  --foreground: #f5f5f4;
+  --card: #1d1d1d;
+  --popover: #242424;
+  --primary: #f5f5f4;
+  --primary-foreground: #171717;
+  --secondary: #333332;
+  --muted: #282828;
+  --muted-foreground: #adada9;
+  --accent: #30302f;
+  --destructive: #ff9097;
+  --border: #353535;
+  --input: #484847;
+  --ring: #a3a3a3;
+  --sidebar: #181818;
+  --chart-1: #e8e8e6;
+  --chart-2: #51cfad;
+  --success: #73dfbd;
+  --success-soft: #16392f;
+  --warning: #f4c47d;
+  --warning-soft: #402f19;
 }
 
 @theme inline {
@@ -88,6 +115,7 @@
   .page-body .kv dt { @apply text-muted-foreground; }
   .page-body details summary { @apply cursor-pointer font-medium text-muted-foreground hover:text-foreground; }
   .page-body .preview-frame { @apply h-[36rem] w-full rounded-lg border bg-white; }
+  .page-body :is(.preview-frame, [data-mail-frame]) { color-scheme: light; }
   .public-page { @apply mx-auto min-h-dvh max-w-3xl px-4 py-9 sm:px-7; }
 
   .detail-page { @apply flex min-h-full flex-col; }
@@ -127,8 +155,14 @@
     background: radial-gradient(circle at 2px 2px, currentColor 1.8px, transparent 2px) repeat-x;
     background-size: var(--spacing-x) 4px;
   }
-  .settings-panels { @apply grid min-w-0 grid-cols-1; }
-  .settings-panels > * { @apply min-w-0 border-b; }
+  .card-grid, .settings-panels {
+    @apply grid min-w-0 grid-cols-1 gap-4;
+    padding: var(--page-gutter);
+  }
+  .settings-panels { padding-bottom: 0; }
+  .settings-panels:last-child { padding-bottom: var(--page-gutter); }
+  .page-body > :is(.section-panel, .table-panel) { margin: var(--page-gutter); }
+  .section-panel + .section-panel { margin-top: 0; }
   @container detail (width >= 56rem) {
     .settings-panels { @apply grid-cols-2; }
     .settings-panels > :last-child:nth-child(odd) { @apply col-span-full; }
@@ -140,14 +174,12 @@
   .detail-notice { padding: 1rem var(--page-gutter); }
   .detail-panes { @apply flex flex-1 flex-col; }
   .detail-columns { @apply flex-1; }
-  .detail-primary { container: detail-primary / inline-size; min-width: 0; padding: 1rem var(--page-gutter); }
-  .detail-stack { @apply space-y-3; }
-  .detail-primary:has(> :is(.detail-section, [data-inbox-live], [data-slot="table-container"], .table-panel, .template-groups, .detail-stack, [data-slot="card"])) { padding: 0; }
-  .detail-primary > [role="status"] { padding: 1rem var(--page-gutter) 0; }
-  .detail-primary > .detail-section { margin-block: 0; padding: 1rem var(--page-gutter); }
-  .detail-primary > .detail-section + .detail-section { @apply border-t; }
+  .detail-primary { container: detail-primary / inline-size; min-width: 0; }
+  .detail-primary, .detail-sidebar { padding: var(--page-gutter); }
+  .detail-stack, .detail-sidebar, .template-groups { @apply space-y-4; }
+  .detail-primary > [data-slot="table-container"] { @apply rounded-xl border bg-card; }
   .detail-form-grid { @apply grid gap-3; }
-  .detail-sidebar { @apply h-full min-w-0 bg-muted/55; }
+  .detail-sidebar { @apply h-full min-w-0 bg-muted/40; }
   .detail-sidebar :is(.preview-frame, .preview-text) { @apply h-[clamp(17rem,40vh,28rem)] w-full; }
   .detail-sidebar .preview-text { @apply whitespace-pre-wrap; }
   .sequence-node { @apply grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2 sm:gap-x-4; }
@@ -166,21 +198,7 @@
   .dashboard-surface [data-slot="table-cell"] { @apply py-2.5; }
   .dashboard-surface tr > :first-child { padding-left: var(--page-gutter); }
   .dashboard-surface tr > :last-child { padding-right: var(--page-gutter); }
-  .settings-panels > [data-slot="card"],
-  .settings-panels > div > [data-slot="card"],
-  .section-panel,
-  .detail-stack > [data-slot="card"],
-  .detail-sidebar > [data-slot="card"] {
-    @apply m-0 rounded-none border-0 bg-transparent py-5;
-    padding-inline: var(--page-gutter);
-  }
-  .settings-panels > [data-slot="card"], .page-body > .section-panel,
-  .detail-stack > [data-slot="card"], .detail-sidebar > [data-slot="card"],
-  .settings-panels > div > [data-slot="card"]:not(:last-child) { @apply border-b; }
-  @container detail (width >= 56rem) {
-    .settings-panels > [data-slot="card"]:nth-child(even) { @apply border-l; }
-  }
-  .table-panel[data-slot="card"] { @apply m-0 rounded-none border-0 border-b p-0; }
+  .table-panel[data-slot="card"] { @apply overflow-clip p-0; }
   .table-panel .table-panel-title {
     @apply mb-0 border-b py-4;
     padding-inline: var(--page-gutter);

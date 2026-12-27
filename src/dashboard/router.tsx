@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import {
-  createRootRouteWithContext, createRoute, createRouter, Outlet, useRouter, useRouterState,
+  createRootRouteWithContext, createRoute, createRouter, Outlet, useLocation, useRouter, useRouterState,
   type ParsedLocation, type RouterHistory,
 } from '@tanstack/react-router';
 import type { DashboardPage } from './page-data';
-import { DashboardContent, DashboardShell, type ShellProps } from './shell';
+import { DashboardSkeleton } from './loading';
+import { DashboardContent, DashboardShell, type DashboardPreferences, type ShellProps } from './shell';
 import { Button } from './ui/button';
 
 type DashboardRouterContext = {
@@ -14,7 +15,7 @@ type DashboardRouterContext = {
   mountPage?: (content: HTMLDivElement, refresh: () => Promise<void>) => () => void;
   updateTitle?: (title: string) => void;
   getLinkDestination?: (event: MouseEvent<HTMLDivElement>) => string | undefined;
-  preferences?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
+  preferences?: DashboardPreferences;
 };
 
 const rootRoute = createRootRouteWithContext<DashboardRouterContext>()({ component: DashboardLayout });
@@ -27,7 +28,7 @@ const pageOptions = {
     context: DashboardRouterContext;
     abortController: AbortController;
   }) => context.loadPage(location.href, abortController.signal),
-  pendingComponent: () => null,
+  pendingComponent: DashboardRouteLoading,
   errorComponent: DashboardRouteError,
 };
 const overview = createRoute({
@@ -48,6 +49,13 @@ const project = createRoute({
 });
 const routeTree = rootRoute.addChildren([overview, project]);
 
+function DashboardRouteLoading() {
+  const { pathname, search } = useLocation();
+  const [, , , section, record] = pathname.split('/');
+  const view = typeof search.view === 'string' ? search.view : 'overview';
+  return <DashboardSkeleton section={section || view} record={Boolean(record)} />;
+}
+
 function DashboardRouteContent({ page }: { page: DashboardPage }) {
   const { mountPage } = rootRoute.useRouteContext();
   const router = useRouter();
@@ -64,7 +72,8 @@ function DashboardLayout() {
   const router = useRouter();
   const { initialShell, preferences, getLinkDestination, updateTitle } = rootRoute.useRouteContext();
   const page = useRouterState({ select: (state) => state.matches.at(-1)?.loaderData as DashboardPage | undefined });
-  const loading = useRouterState({ select: (state) => state.isLoading });
+  // Match the visible fallback, leaving fast requests and in-place refreshes alone.
+  const loading = useRouterState({ select: (state) => state.matches.at(-1)?.status === 'pending' });
   const [previousShell, setPreviousShell] = useState(initialShell);
 
   useEffect(() => {
@@ -109,7 +118,7 @@ export function createDashboardRouter(context: DashboardRouterContext, history?:
     context,
     history,
     defaultPreload: false,
-    defaultPendingMs: 0,
+    defaultPendingMs: 160,
     defaultPendingMinMs: 0,
     defaultGcTime: 0,
     defaultStaleReloadMode: 'blocking',

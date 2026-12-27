@@ -47,7 +47,7 @@ export function QuickJump({ workspaces, workspace, pages }: {
         <kbd className="ml-auto hidden rounded border bg-muted/50 px-1 text-[10px] lg:inline">Ctrl K</kbd>
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/20" />
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/20 dark:bg-black/50" />
         <Dialog.Popup initialFocus={input} className="fixed inset-x-3 top-[8dvh] z-50 mx-auto max-w-lg overflow-hidden rounded-xl border bg-popover text-sm text-popover-foreground outline-none sm:top-[15dvh]">
           <Dialog.Title className="sr-only">Find a page or project</Dialog.Title>
           <Autocomplete.Root
