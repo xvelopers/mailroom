@@ -7,8 +7,6 @@ import { Card, CardTitle } from './ui/card';
 import { DetailPanes } from './detail-panes';
 
 export type DetailLayoutProps = {
-  metadata?: ReactNode;
-  updated?: ReactNode;
   notice?: ReactNode;
   sidebar?: ReactNode;
   sidebarLabel?: string;
@@ -16,15 +14,9 @@ export type DetailLayoutProps = {
   children: ReactNode;
 };
 
-export function DetailLayout({ metadata, updated, notice, sidebar, sidebarLabel, wideSidebar, children }: DetailLayoutProps) {
+export function DetailLayout({ notice, sidebar, sidebarLabel, wideSidebar, children }: DetailLayoutProps) {
   return (
     <div className="detail-layout">
-      {(metadata || updated) && (
-        <div className="detail-metadata">
-          {metadata && <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5">{metadata}</div>}
-          {updated && <div className="text-xs">{updated}</div>}
-        </div>
-      )}
       {notice && <div className="detail-notice">{notice}</div>}
       {sidebar ? (
         <div className="detail-panes" data-detail-panes={wideSidebar ? 'wide' : 'regular'}>

@@ -196,7 +196,7 @@ export function DashboardContent({ detail, html, ref }: { detail?: boolean; html
     <div
       ref={ref}
       data-page-content
-      className={cn('page-body w-full', detail ? 'detail-page' : 'mx-auto max-w-[86rem] px-4 py-6 sm:px-6 sm:py-7 lg:px-8')}
+      className={cn('page-body min-w-0 w-full', detail && 'detail-page')}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
@@ -258,7 +258,7 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
             </>
           )}
           {detailHeader
-            ? <h1 aria-current="page" className="min-w-0 truncate font-medium" title={detailHeader.title}>{detailHeader.title}</h1>
+            ? <span aria-current="page" className="min-w-0 truncate font-medium" title={detailHeader.title}>{detailHeader.title}</span>
             : <span aria-current="page" className="shrink-0 font-medium">{crumb}</span>}
         </nav>
         {!detailHeader && <>
@@ -289,11 +289,15 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
         <div className="dashboard-surface flex min-h-0 min-w-0 flex-1 flex-col md:overflow-hidden">
           <main id="main" className="min-w-0 flex-1 md:overflow-y-auto" aria-busy={loading || undefined}>
             <div className="contents" hidden={loading}>{children}</div>
-            <div data-route-skeleton aria-hidden="true" hidden={!loading} className="mx-auto w-full max-w-[86rem] px-4 py-6 sm:px-6 sm:py-7 lg:px-8">
+            <div data-route-skeleton aria-hidden="true" hidden={!loading} className="w-full">
               <div className="motion-safe:animate-pulse">
-                <div className="h-8 w-40 max-w-full rounded-lg bg-muted" />
-                <div className="mt-3 h-3.5 w-72 max-w-full rounded bg-muted" />
-                <div className="mt-7 min-w-0 overflow-hidden rounded-xl border">
+                <div className="section-header">
+                  <div className="min-w-0">
+                    <div className="h-7 w-40 max-w-full rounded-lg bg-muted" />
+                    <div className="mt-2 h-3.5 w-72 max-w-full rounded bg-muted" />
+                  </div>
+                </div>
+                <div className="min-w-0 overflow-hidden border-b">
                   <div className="flex items-center justify-between gap-6 border-b bg-muted/40 px-4 py-4 sm:px-6">
                     <div className="h-4 w-28 rounded bg-secondary" />
                     <div className="h-7 w-20 rounded-lg bg-secondary" />

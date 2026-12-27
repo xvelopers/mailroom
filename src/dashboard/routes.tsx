@@ -198,8 +198,11 @@ async function Page(c: C, title: string, nav: ReturnType<typeof productNav> | { 
   return c.html(await dashboardDocument(page, url.pathname + url.search));
 }
 
-function DetailPage(c: C, nav: ReturnType<typeof productNav>, { title, back, actions, ...layout }: Omit<DetailLayoutProps, 'notice'> & {
+function DetailPage(c: C, nav: ReturnType<typeof productNav>, { title, back, metadata, updated, jump, actions, ...layout }: Omit<DetailLayoutProps, 'notice'> & {
   title: string;
+  metadata?: ReactNode;
+  updated?: ReactNode;
+  jump?: ReactNode;
   back?: NonNullable<ShellProps['detailHeader']>['back'];
   actions?: ReactNode;
 }) {
@@ -210,9 +213,18 @@ function DetailPage(c: C, nav: ReturnType<typeof productNav>, { title, back, act
       {message.err && <Alert className="border-destructive/20 bg-destructive/6 text-destructive">{message.err}</Alert>}
     </div>
   ) : undefined;
-  return Page(c, `${title} · ${nav.workspace.name}`, nav, <DetailLayout {...layout} notice={notice} />, {
+  const body = (
+    <>
+      <PageHeading title={title} actions={back ? jump : actions}>
+        {metadata}
+        {updated && <span className="text-xs">{updated}</span>}
+      </PageHeading>
+      <DetailLayout {...layout} notice={notice} />
+    </>
+  );
+  return Page(c, `${title} · ${nav.workspace.name}`, nav, body, {
     detail: true,
-    detailHeader: { title, back, actionsHtml: actions ? renderToString(actions) : undefined },
+    detailHeader: back ? { title, back, actionsHtml: actions ? renderToString(actions) : undefined } : undefined,
   });
 }
 
@@ -232,11 +244,14 @@ dash.get('/dashboard/activity', async (c) => {
 
 const inlineLink = cn(buttonVariants({ variant: 'link' }), 'inline h-auto rounded-sm border-0 p-0 text-[length:inherit] whitespace-normal underline decoration-muted-foreground/50 hover:decoration-current');
 
-function PageHeading({ title, children }: { title: string; children: ReactNode }) {
+function PageHeading({ title, children, actions }: { title: string; children: ReactNode; actions?: ReactNode }) {
   return (
-    <header className="space-y-1">
-      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-      <p className="text-sm text-muted-foreground">{children}</p>
+    <header className="section-header">
+      <div className="min-w-0">
+        <h1 className="page-heading">{title}</h1>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground">{children}</div>
+      </div>
+      {actions}
     </header>
   );
 }
@@ -245,11 +260,10 @@ dash.get('/', async (c) => {
   const view = c.req.query('view');
   if (view === 'new') {
     return Page(c, 'New project', { section: 'new' }, (
-      <div className="max-w-2xl">
+      <>
         <PageHeading title="New project">Create a workspace for one app and its sending domain.</PageHeading>
-        <Card className="mt-5">
-          <form method="post" action="/products" className="space-y-4">
-            <CardTitle>Project details</CardTitle>
+        <Card className="section-panel">
+          <form method="post" action="/products" className="grid gap-4 @min-[40rem]/detail:grid-cols-2">
             <Field>
               <FieldLabel htmlFor="project-name">Project name</FieldLabel>
               <Input id="project-name" name="name" placeholder="My app" defaultValue={c.req.query('name') ?? ''} required />
@@ -267,13 +281,13 @@ dash.get('/', async (c) => {
               <FieldLabel htmlFor="project-language">Default language</FieldLabel>
               <Input id="project-language" name="default_locale" defaultValue={c.req.query('default_locale') || 'en'} />
             </Field>
-            <div className="mt-6 flex items-center justify-end gap-2">
+            <div className="col-span-full flex items-center justify-end gap-2">
               <a href="/" className={buttonVariants({ variant: 'outline' })}>Cancel</a>
               <Button type="submit">Create project</Button>
             </div>
           </form>
         </Card>
-      </div>
+      </>
     ));
   }
   if (view === 'settings') {
@@ -282,7 +296,7 @@ dash.get('/', async (c) => {
     return Page(c, 'Platform settings', { section: 'platform' }, (
       <>
         <PageHeading title="Platform settings">Manage the AWS connection and credentials shared across Mailroom.</PageHeading>
-        <div className="mt-5 grid items-start gap-4 lg:grid-cols-2">
+        <div className="settings-panels">
           <Card className="space-y-3">
             <CardTitle>AWS SES</CardTitle>
             {aws.ok ? (
@@ -483,8 +497,8 @@ dash.get('/p/:slug', async (c) => {
     return Page(c, 'Project settings', productNav(p, 'settings'), (
       <>
         <PageHeading title="Project settings">Manage Cloudflare, sender preferences, sign-in links, and API keys.</PageHeading>
-        <div className="mt-5 grid items-start gap-4 xl:grid-cols-2">
-          <div className="min-w-0 space-y-4">
+        <div className="settings-panels">
+          <div className="min-w-0 divide-y">
             {!c.get('productId') && (
               <Card>
                 <form id="domain" method="post" action={`/p/${p.slug}/domain`} className="space-y-4"
@@ -651,8 +665,8 @@ dash.get('/p/:slug', async (c) => {
           </Card>
         </div>
         {!c.get('productId') && (
-          <Card className="mt-4 border-destructive/30">
-            <CardTitle>Delete project</CardTitle>
+          <Card className="section-panel">
+            <CardTitle className="text-destructive">Delete project</CardTitle>
             <p className="text-xs leading-relaxed text-muted-foreground">
               Permanently delete {p.name}, including contacts, templates, sequences, messages, uploaded logos and API keys.
               DNS records, SES identities and Cloudflare routing rules remain at their providers.
@@ -692,9 +706,9 @@ dash.get('/p/:slug', async (c) => {
         Set up email delivery and check DNS for {p.domain}.{' '}
         {!c.get('productId') && <a className={inlineLink} href={projectPath(p.slug, 'settings') + '#domain'}>Change domain</a>}
       </PageHeading>
-      <Card className="mt-5 space-y-4">
+      <Card className="section-panel space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="mb-0">Sending domains</CardTitle>
+          <CardTitle className="mb-0">Domain verification</CardTitle>
           <div className="flex flex-wrap items-center gap-2">
             {provisioned && (
               <form method="post" action={`/p/${p.slug}/refresh`}>
@@ -723,7 +737,7 @@ dash.get('/p/:slug', async (c) => {
             )}
           </Alert>
         )}
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid gap-5 @min-[52rem]/detail:grid-cols-2">
           {ids.map((i) => {
             const recs = parseJson<DnsRecord[]>(i.dns_records, []);
             const from = fromAddress(p, i.stream);
@@ -787,7 +801,7 @@ dash.get('/p/:slug', async (c) => {
         )}
       </Card>
 
-      <Card className="mt-4">
+      <Card className="section-panel">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <CardTitle id="checklist" className="mb-0 scroll-mt-20">Checklist</CardTitle>
           {status.ready ? <Badge variant="success">ready</Badge> : <Badge variant="warning">{status.checklist.filter((i) => !i.ok).length} to do</Badge>}
@@ -998,76 +1012,75 @@ dash.get('/p/:slug/templates', async (c) => {
   const p = await requirePageProject(c, c.req.param('slug'));
   const [rows, topics] = await Promise.all([listTemplates(c.env, p.id), listTopics(c.env, p.id)]);
   const groups: Record<Stream, typeof rows> = { auth: rows.filter((r) => r.stream === 'auth'), updates: rows.filter((r) => r.stream === 'updates') };
-  return Page(
-    c,
-    `Templates · ${p.name}`,
-    productNav(p, 'templates'),
-    <>
-      <PageHeading title="Templates">Each template has one variant per language (and optional named variants). Agents can push them via <code>PUT /v1/templates/:key</code>.</PageHeading>
-      <div className="mt-5 grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
-        <div className="min-w-0 space-y-4">
-          {(['auth', 'updates'] as Stream[]).map((s) => (
-            <Card key={s}>
-              <CardTitle>
-                {s === 'auth' ? 'Auth' : 'Updates'} <span className="text-muted-foreground">· {s}.{p.domain}</span>
-              </CardTitle>
-              {groups[s].length === 0 ? (
-                <div className="py-9 text-center text-sm text-muted-foreground">None yet.</div>
-              ) : (
-                <Table aria-label={`${s} templates`}>
-                  <TableBody>
-                    {groups[s].map((t) => (
-                      <TableRow key={t.key}>
-                        <TableCell>
-                          <a className={inlineLink} href={`/p/${p.slug}/templates/${t.key}`}>
-                            <b>{t.name}</b>
-                          </a>
-                          <div className="font-mono text-xs leading-relaxed text-muted-foreground">{t.key}</div>
-                        </TableCell>
-                        <TableCell className="text-xs leading-relaxed">{t.topic ? <Badge>{t.topic}</Badge> : null}</TableCell>
-                        <TableCell className="text-xs leading-relaxed font-mono">{t.variant_list || <Badge variant="warning">empty</Badge>}</TableCell>
-                        <TableCell className="text-xs leading-relaxed text-muted-foreground text-right">{ago(t.updated_at)}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
-            </Card>
-          ))}
-        </div>
-        <Card>
-          <form method="post" action={`/p/${p.slug}/templates`} className="space-y-4">
-            <CardTitle>New template</CardTitle>
-            <Field>
-              <FieldLabel htmlFor="field-key">Key</FieldLabel>
-              <Input id="field-key" name="key" placeholder="welcome" required pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]*" />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="field-name">Name</FieldLabel>
-              <Input id="field-name" name="name" placeholder="Welcome email" />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="field-stream">Stream</FieldLabel>
-              <NativeSelect id="field-stream" name="stream">
-                <option value="updates">updates (can be unsubscribed)</option>
-                <option value="auth">auth (OTP, magic links, resets)</option>
-              </NativeSelect>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="field-topic">Topic (updates only)</FieldLabel>
-              <Input id="field-topic" name="topic" list="topics" placeholder="onboarding" />
-              <datalist id="topics">
-                {topics.map((t) => (
-                  <option key={t.key} value={t.key} />
-                ))}
-              </datalist>
-            </Field>
-            <Button type="submit">Create & edit</Button>
-          </form>
-        </Card>
+  return DetailPage(c, productNav(p, 'templates'), {
+    title: 'Templates',
+    metadata: <><Badge>{rows.length} {rows.length === 1 ? 'template' : 'templates'}</Badge><span>Edit each language and variant, or sync templates through <code>PUT /v1/templates/:key</code>.</span></>,
+    actions: <DetailJumpLink href="#new-template">New template</DetailJumpLink>,
+    sidebarLabel: 'New template',
+    sidebar: (
+      <DetailBlock title="New template" id="new-template" icon={Mail}>
+        <form method="post" action={`/p/${p.slug}/templates`} className="space-y-4">
+          <Field>
+            <FieldLabel htmlFor="field-key">Key</FieldLabel>
+            <Input id="field-key" name="key" placeholder="welcome" required pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]*" />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="field-name">Name</FieldLabel>
+            <Input id="field-name" name="name" placeholder="Welcome email" />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="field-stream">Stream</FieldLabel>
+            <NativeSelect id="field-stream" name="stream">
+              <option value="updates">updates (can be unsubscribed)</option>
+              <option value="auth">auth (OTP, magic links, resets)</option>
+            </NativeSelect>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="field-topic">Topic (updates only)</FieldLabel>
+            <Input id="field-topic" name="topic" list="topics" placeholder="onboarding" />
+            <datalist id="topics">
+              {topics.map((t) => (
+                <option key={t.key} value={t.key} />
+              ))}
+            </datalist>
+          </Field>
+          <Button type="submit">Create & edit</Button>
+        </form>
+      </DetailBlock>
+    ),
+    children: (
+      <div className="template-groups">
+        {(['auth', 'updates'] as Stream[]).map((s) => (
+          <Card key={s} className="table-panel">
+            <CardTitle className="table-panel-title">
+              {s === 'auth' ? 'Auth' : 'Updates'} <span className="text-muted-foreground">· {s}.{p.domain}</span>
+            </CardTitle>
+            {groups[s].length === 0 ? (
+              <div className="px-4 py-10 text-center text-sm text-muted-foreground">No {s === 'auth' ? 'authentication' : 'update'} templates yet.</div>
+            ) : (
+              <Table aria-label={`${s} templates`}>
+                <TableBody>
+                  {groups[s].map((t) => (
+                    <TableRow key={t.key}>
+                      <TableCell>
+                        <a className={inlineLink} href={`/p/${p.slug}/templates/${t.key}`}>
+                          <b>{t.name}</b>
+                        </a>
+                        <div className="font-mono text-xs leading-relaxed text-muted-foreground">{t.key}</div>
+                      </TableCell>
+                      <TableCell className="text-xs leading-relaxed">{t.topic ? <Badge>{t.topic}</Badge> : null}</TableCell>
+                      <TableCell className="text-xs leading-relaxed font-mono">{t.variant_list || <Badge variant="warning">empty</Badge>}</TableCell>
+                      <TableCell className="text-xs leading-relaxed text-muted-foreground text-right">{ago(t.updated_at)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </Card>
+        ))}
       </div>
-    </>,
-  );
+    ),
+  });
 });
 
 dash.post('/p/:slug/templates', async (c) => {
@@ -1124,9 +1137,9 @@ dash.get('/p/:slug/templates/:key', async (c) => {
       </>
     ),
     updated: <time dateTime={new Date(t.updated_at).toISOString()}>Updated {ago(t.updated_at)}</time>,
+    jump: <DetailJumpLink href="#template-preview">Preview</DetailJumpLink>,
     actions: (
       <>
-        <DetailJumpLink href="#template-preview">Preview</DetailJumpLink>
         <form method="post" action={`${tbase}/delete`} data-confirm="Delete this template and all its variants?">
           <Button type="submit" variant="destructive" size="sm">Delete template</Button>
         </form>
@@ -1336,82 +1349,81 @@ dash.get('/p/:slug/sequences', async (c) => {
   const p = await requirePageProject(c, c.req.param('slug'));
   const rows = await listSequences(c.env, p.id);
   const events = await listEventTypes(c.env, p.id);
-  return Page(
-    c,
-    `Sequences · ${p.name}`,
-    productNav(p, 'sequences'),
-    <>
-      <PageHeading title="Sequences">An event starts a sequence; each email waits a set time after the previous one. Exit events stop it.</PageHeading>
-      <div className="mt-5 grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
-        <Card>
-          {rows.length === 0 ? (
-            <div className="py-9 text-center text-sm text-muted-foreground">No sequences yet.</div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Sequence</TableHead>
-                  <TableHead>Starts on</TableHead>
-                  <TableHead>Emails</TableHead>
-                  <TableHead>In progress</TableHead>
-                  <TableHead>Status</TableHead>
+  return DetailPage(c, productNav(p, 'sequences'), {
+    title: 'Sequences',
+    metadata: <><Badge>{rows.length} {rows.length === 1 ? 'sequence' : 'sequences'}</Badge><span>Choose which events start and stop a sequence, then set the delay between emails.</span></>,
+    actions: <DetailJumpLink href="#new-sequence">New sequence</DetailJumpLink>,
+    sidebarLabel: 'New sequence',
+    sidebar: (
+      <DetailBlock title="New sequence" id="new-sequence" icon={Workflow}>
+        <form method="post" action={`/p/${p.slug}/sequences`} className="space-y-4">
+          <Field>
+            <FieldLabel htmlFor="field-key">Key</FieldLabel>
+            <Input id="field-key" name="key" placeholder="onboarding" required pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]*" />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="field-name">Name</FieldLabel>
+            <Input id="field-name" name="name" placeholder="Onboarding" />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="field-trigger_event">Starts on event</FieldLabel>
+            <NativeSelect id="field-trigger_event" name="trigger_event" required>
+              <option value="">Choose a declared event…</option>
+              {events.map((e) => (
+                <option key={e.name} value={e.name}>{e.name}</option>
+              ))}
+            </NativeSelect>
+            {events.length === 0 && (
+              <div className="text-xs leading-relaxed text-muted-foreground">
+                <a className={inlineLink} href={`/p/${p.slug}/events`}>Declare an event</a> first.
+              </div>
+            )}
+          </Field>
+          <Button type="submit" disabled={events.length === 0}>Create</Button>
+        </form>
+      </DetailBlock>
+    ),
+    children: (
+      <Card className="table-panel">
+        {rows.length === 0 ? (
+          <div className="px-4 py-10 text-center text-sm text-muted-foreground">No sequences yet.</div>
+        ) : (
+          <Table className="stacked-table">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Sequence</TableHead>
+                <TableHead>Starts on</TableHead>
+                <TableHead>Emails</TableHead>
+                <TableHead>In progress</TableHead>
+                <TableHead>Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((s) => (
+                <TableRow key={s.key}>
+                  <TableCell>
+                    <a className={inlineLink} href={`/p/${p.slug}/sequences/${s.key}`}>
+                      <b>{s.name}</b>
+                    </a>
+                    <div className="font-mono text-xs leading-relaxed text-muted-foreground">{s.key}</div>
+                  </TableCell>
+                  <TableCell data-label="Starts on" className="font-mono text-xs leading-relaxed">
+                    {s.trigger_event}
+                    <div className="text-muted-foreground">{s.entry === 'every_time' ? 'every time' : 'once per user'}</div>
+                  </TableCell>
+                  <TableCell data-label="Emails">{s.step_count}</TableCell>
+                  <TableCell data-label="In progress">{s.active_count}</TableCell>
+                  <TableCell data-label="Status">
+                    <StatusPill status={s.status} />
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((s) => (
-                  <TableRow key={s.key}>
-                    <TableCell>
-                      <a className={inlineLink} href={`/p/${p.slug}/sequences/${s.key}`}>
-                        <b>{s.name}</b>
-                      </a>
-                      <div className="font-mono text-xs leading-relaxed text-muted-foreground">{s.key}</div>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs leading-relaxed">
-                      {s.trigger_event}
-                      <div className="text-muted-foreground">{s.entry === 'every_time' ? 'every time' : 'once per user'}</div>
-                    </TableCell>
-                    <TableCell>{s.step_count}</TableCell>
-                    <TableCell>{s.active_count}</TableCell>
-                    <TableCell>
-                      <StatusPill status={s.status} />
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </Card>
-        <Card>
-          <form method="post" action={`/p/${p.slug}/sequences`} className="space-y-4">
-            <CardTitle>New sequence</CardTitle>
-            <Field>
-              <FieldLabel htmlFor="field-key">Key</FieldLabel>
-              <Input id="field-key" name="key" placeholder="onboarding" required pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]*" />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="field-name">Name</FieldLabel>
-              <Input id="field-name" name="name" placeholder="Onboarding" />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="field-trigger_event">Starts on event</FieldLabel>
-              <NativeSelect id="field-trigger_event" name="trigger_event" required>
-                <option value="">Choose a declared event…</option>
-                {events.map((e) => (
-                  <option key={e.name} value={e.name}>{e.name}</option>
-                ))}
-              </NativeSelect>
-              {events.length === 0 && (
-                <div className="text-xs leading-relaxed text-muted-foreground">
-                  <a className={inlineLink} href={`/p/${p.slug}/events`}>Declare an event</a> first.
-                </div>
-              )}
-            </Field>
-            <Button type="submit" disabled={events.length === 0}>Create</Button>
-          </form>
-        </Card>
-      </div>
-    </>,
-  );
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </Card>
+    ),
+  });
 });
 
 dash.post('/p/:slug/sequences', async (c) => {
@@ -1477,9 +1489,9 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
       </>
     ),
     updated: <time dateTime={new Date(s.updated_at).toISOString()}>Updated {ago(s.updated_at)}</time>,
+    jump: <DetailJumpLink href="#sequence-settings">Settings</DetailJumpLink>,
     actions: (
       <>
-        <DetailJumpLink href="#sequence-settings">Settings</DetailJumpLink>
         <form method="post" action={`${base}/status`}>
           <input type="hidden" name="status" defaultValue={s.status === 'active' ? 'paused' : 'active'} />
           <Button type="submit" variant="outline" size="sm" disabled={s.status === 'paused' && steps.length === 0}>{s.status === 'active' ? 'Pause' : 'Activate'}</Button>
@@ -1739,12 +1751,8 @@ dash.get('/p/:slug/contacts/:id', async (c) => {
   return DetailPage(c, productNav(p, 'contacts'), {
     title: contact.email,
     back: { href: projectPath(p.slug, 'contacts'), label: 'Back to contacts' },
-    actions: (
-      <>
-        <DetailJumpLink href="#preferences">Preferences</DetailJumpLink>
-        <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href={recipientLogs(p.slug, contact.email)}>Email logs</a>
-      </>
-    ),
+    jump: <DetailJumpLink href="#preferences">Preferences</DetailJumpLink>,
+    actions: <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href={recipientLogs(p.slug, contact.email)}>Email logs</a>,
     sidebarLabel: 'Contact details and preferences',
     sidebar: <ContactSidebar slug={p.slug} timeline={timeline} />,
     children: <ContactActivity slug={p.slug} timeline={timeline} kind={c.req.query('kind')} />,
@@ -1780,14 +1788,13 @@ dash.get('/p/:slug/messages', async (c) => {
   const rows = (await c.env.DB.prepare(sql).bind(...args).all<any>()).results;
   return Page(
     c,
-    `Logs · ${p.name}`,
+    `Delivery logs · ${p.name}`,
     productNav(p, 'messages'),
     <>
-      <div className="flex flex-wrap items-center gap-2 justify-between">
-        <PageHeading title="Logs">Last 200 emails{to && ` to ${to}`}.</PageHeading>
-        <form className="flex flex-wrap items-center gap-2" method="get">
-          <Input aria-label="Recipient email" name="to" defaultValue={to} placeholder="Recipient email" className="min-w-40 flex-1 sm:w-56" />
-          <NativeSelect aria-label="Delivery status" name="status" defaultValue={status} className="w-36">
+      <PageHeading title="Delivery logs" actions={(
+        <form className="grid min-w-0 max-w-full grid-cols-[minmax(0,1fr)_auto] gap-2 @min-[40rem]/detail:flex" method="get">
+          <Input aria-label="Recipient email" name="to" defaultValue={to} placeholder="Recipient email" className="col-span-full @min-[40rem]/detail:w-56" />
+          <NativeSelect aria-label="Delivery status" name="status" defaultValue={status} className="@min-[40rem]/detail:w-36">
             <option value="">Any status</option>
             {['queued', 'sent', 'delivered', 'bounced', 'complained', 'failed', 'suppressed', 'delayed'].map((s) => (
               <option key={s} value={s}>
@@ -1797,9 +1804,11 @@ dash.get('/p/:slug/messages', async (c) => {
           </NativeSelect>
           <Button type="submit" variant="outline">Filter</Button>
         </form>
-      </div>
-      <Card className="mt-4">
-        <Table>
+      )}>
+        Last 200 emails{to && ` to ${to}`}.
+      </PageHeading>
+      <Card className="table-panel">
+        <Table className="delivery-table">
           <TableHeader>
             <TableRow>
               <TableHead>When</TableHead>
@@ -1812,23 +1821,23 @@ dash.get('/p/:slug/messages', async (c) => {
           <TableBody>
             {rows.map((m) => (
               <TableRow key={m.id}>
-                <TableCell className="text-xs leading-relaxed text-muted-foreground" title={new Date(m.created_at).toISOString()}>
+                <TableCell className="log-time text-xs leading-relaxed text-muted-foreground" title={new Date(m.created_at).toISOString()}>
                   {ago(m.created_at)}
                 </TableCell>
-                <TableCell>{m.recipient_id
+                <TableCell className="log-recipient">{m.recipient_id
                   ? <a className={inlineLink} href={contactPath(p.slug, m.recipient_id)}>{m.to_email}</a>
                   : m.to_email}</TableCell>
-                <TableCell className="text-xs leading-relaxed">
+                <TableCell className="log-template text-xs leading-relaxed">
                   <Badge>{m.stream}</Badge>{' '}
                   {m.inbound_id ? <a className={inlineLink} href={messagePath(p.slug, m.inbound_id)}>Open conversation</a>
                     : <span className="font-mono text-xs">{m.template_key}</span>}
-                  <div className="text-muted-foreground">
+                  <div className="inline text-muted-foreground">
                     {m.locale}
                     {m.variant && m.variant !== 'default' ? ` · ${m.variant}` : ''}
                   </div>
                 </TableCell>
-                <TableCell className="min-w-40 whitespace-normal text-sm">{m.subject}</TableCell>
-                <TableCell>
+                <TableCell className="log-subject min-w-40 whitespace-normal text-sm">{m.subject}</TableCell>
+                <TableCell className="log-status">
                   <StatusPill status={m.status} />
                   {m.error && <div className="mt-1 max-w-64 text-xs whitespace-normal text-muted-foreground wrap-anywhere">{m.error}</div>}
                 </TableCell>

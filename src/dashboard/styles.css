@@ -91,13 +91,21 @@
   .public-page { @apply mx-auto min-h-dvh max-w-3xl px-4 py-9 sm:px-7; }
 
   .detail-page { @apply flex min-h-full flex-col; }
-  .dashboard-surface { container: detail / inline-size; }
-  .page-body:has(> [data-activity]) > [role="alert"] { margin: 1rem; }
-  .activity-header {
+  .dashboard-surface {
+    container: detail / inline-size;
+    --page-gutter: 1rem;
+  }
+  @media (width >= 40rem) {
+    .dashboard-surface { --page-gutter: 1.5rem; }
+  }
+  .dashboard-surface .page-body > [data-slot="alert"] { margin: 1rem var(--page-gutter); }
+  .section-header {
+    @apply flex min-w-0 flex-wrap items-end justify-between gap-3 border-b py-5;
+    padding-inline: var(--page-gutter);
     position: relative;
     isolation: isolate;
   }
-  .activity-header::before {
+  .section-header::before {
     content: "";
     position: absolute;
     inset: 0 0 0 auto;
@@ -119,23 +127,24 @@
     background: radial-gradient(circle at 2px 2px, currentColor 1.8px, transparent 2px) repeat-x;
     background-size: var(--spacing-x) 4px;
   }
-  .detail-primary:has(> [data-inbox-live]) { padding: 0; }
+  .settings-panels { @apply grid min-w-0 grid-cols-1; }
+  .settings-panels > * { @apply min-w-0 border-b; }
+  @container detail (width >= 56rem) {
+    .settings-panels { @apply grid-cols-2; }
+    .settings-panels > :last-child:nth-child(odd) { @apply col-span-full; }
+  }
   .detail-layout {
-    @apply flex flex-1 flex-col;
-    --detail-padding: clamp(1rem, 3vw, 2rem);
+    @apply flex min-w-0 flex-1 flex-col;
     container: detail / inline-size;
   }
-  .detail-metadata {
-    @apply flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b py-3 text-sm text-muted-foreground;
-    padding-inline: var(--detail-padding);
-  }
-  .detail-notice { padding: 1rem var(--detail-padding) 0; }
+  .detail-notice { padding: 1rem var(--page-gutter); }
   .detail-panes { @apply flex flex-1 flex-col; }
   .detail-columns { @apply flex-1; }
-  .detail-primary { container: detail-primary / inline-size; min-width: 0; padding: 1rem var(--detail-padding); }
+  .detail-primary { container: detail-primary / inline-size; min-width: 0; padding: 1rem var(--page-gutter); }
   .detail-stack { @apply space-y-3; }
-  .detail-primary:has(> .detail-section) { padding: 0; }
-  .detail-primary > .detail-section { margin-block: 0; padding: 1rem var(--detail-padding); }
+  .detail-primary:has(> :is(.detail-section, [data-inbox-live], [data-slot="table-container"], .table-panel, .template-groups, .detail-stack, [data-slot="card"])) { padding: 0; }
+  .detail-primary > [role="status"] { padding: 1rem var(--page-gutter) 0; }
+  .detail-primary > .detail-section { margin-block: 0; padding: 1rem var(--page-gutter); }
   .detail-primary > .detail-section + .detail-section { @apply border-t; }
   .detail-form-grid { @apply grid gap-3; }
   .detail-sidebar { @apply h-full min-w-0 bg-muted/55; }
@@ -150,14 +159,85 @@
 }
 
 @layer utilities {
-  .page-body:has(> [data-activity]) { max-width: none; padding: 0; }
-  .detail-sidebar > [data-slot="card"] { @apply rounded-none border-0 bg-transparent; }
-  .detail-sidebar > [data-slot="card"] + [data-slot="card"] { @apply border-t; }
+  .dashboard-surface [data-slot="card-title"] { @apply text-sm font-medium tracking-normal; }
+  .dashboard-surface [data-slot="table"] { @apply text-[13px]; }
+  .dashboard-surface [data-slot="table-container"] { container: records / inline-size; }
+  .dashboard-surface [data-slot="table-head"] { @apply h-9; }
+  .dashboard-surface [data-slot="table-cell"] { @apply py-2.5; }
+  .dashboard-surface tr > :first-child { padding-left: var(--page-gutter); }
+  .dashboard-surface tr > :last-child { padding-right: var(--page-gutter); }
+  .settings-panels > [data-slot="card"],
+  .settings-panels > div > [data-slot="card"],
+  .section-panel,
+  .detail-stack > [data-slot="card"],
+  .detail-sidebar > [data-slot="card"] {
+    @apply m-0 rounded-none border-0 bg-transparent py-5;
+    padding-inline: var(--page-gutter);
+  }
+  .settings-panels > [data-slot="card"], .page-body > .section-panel,
+  .detail-stack > [data-slot="card"], .detail-sidebar > [data-slot="card"],
+  .settings-panels > div > [data-slot="card"]:not(:last-child) { @apply border-b; }
+  @container detail (width >= 56rem) {
+    .settings-panels > [data-slot="card"]:nth-child(even) { @apply border-l; }
+  }
+  .table-panel[data-slot="card"] { @apply m-0 rounded-none border-0 border-b p-0; }
+  .table-panel .table-panel-title {
+    @apply mb-0 border-b py-4;
+    padding-inline: var(--page-gutter);
+  }
+  .detail-primary > [data-slot="table-container"]:first-child > table { border-top: 0; }
+}
+
+/* Adapt to the pane itself, including when its resize handle is dragged. */
+@container records (width < 44rem) {
+  :is(.stacked-table, .delivery-table) thead { @apply sr-only; }
+  :is(.stacked-table, .delivery-table), :is(.stacked-table, .delivery-table) tbody {
+    display: block;
+    width: 100%;
+  }
+  :is(.stacked-table, .delivery-table) tbody tr {
+    display: grid;
+    gap: 0.3rem 0.75rem;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0.875rem var(--page-gutter);
+  }
+  :is(.stacked-table, .delivery-table) tbody td {
+    display: block;
+    min-width: 0;
+    height: auto;
+    padding: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .stacked-table td[data-label] {
+    display: grid;
+    grid-template-columns: 6rem minmax(0, 1fr);
+    align-items: baseline;
+    font-size: 0.8125rem;
+  }
+  .stacked-table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted-foreground);
+    font: 0.75rem/1.5 var(--font-sans);
+  }
+  .stacked-table td[data-label] > * { grid-column: 2; justify-self: start; }
+  .stacked-table td:empty { display: none; }
+  .delivery-table tbody tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "subject status" "recipient time" "template template";
+  }
+  .log-subject { grid-area: subject; font-weight: 500; }
+  .log-recipient { grid-area: recipient; color: var(--muted-foreground); }
+  .log-status { grid-area: status; text-align: right; }
+  .log-status:has(div) { grid-area: auto; grid-column: 1 / -1; text-align: left; }
+  .log-time { grid-area: time; text-align: right; }
+  .log-template { grid-area: template; }
 }
 
 @container detail (width < 52rem) {
   .detail-columns {
     display: grid !important;
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
   }
   .detail-columns [data-slot="resizable-handle"] { display: none; }

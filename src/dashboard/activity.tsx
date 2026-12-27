@@ -67,7 +67,7 @@ function ActivityHeader({ workspace, activity, projects, restricted, period, onP
   const csv = ['Date (UTC),Auth,Updates,Replies,Total', ...activity.days.map(({ date, auth, updates, reply }) =>
     [new Date(date).toISOString().slice(0, 10), auth, updates, reply, auth + updates + reply].join(','))].join('\r\n');
   return (
-    <header className="activity-header flex flex-wrap items-end justify-between gap-3 border-b px-4 py-5 sm:px-6">
+    <header className="section-header">
       <div>
         <p className="mb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{dateHeading.format(activity.updatedAt)} · UTC</p>
         <div className="flex flex-wrap items-center gap-2.5">

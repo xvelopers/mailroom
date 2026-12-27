@@ -93,9 +93,11 @@ function DashboardLayout() {
 function DashboardRouteError() {
   const router = useRouter();
   return (
-    <div role="alert" className="mx-auto max-w-[86rem] px-4 py-8 sm:px-8 lg:px-9">
-      <h1 className="text-xl font-semibold">Couldn’t load this page</h1>
-      <p className="mt-1 mb-4 text-muted-foreground">Try opening the page again.</p>
+    <div role="alert" className="section-header">
+      <div>
+        <h1 className="text-xl font-semibold">Couldn’t load this page</h1>
+        <p className="mt-1 text-[13px] text-muted-foreground">Try opening the page again.</p>
+      </div>
       <Button onClick={() => void router.invalidate()}>Try again</Button>
     </div>
   );

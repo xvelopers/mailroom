@@ -152,7 +152,7 @@ export function SequenceFlow(props: SequenceFlowProps & { observeSettings?: Obse
             {exitEvents.map((event, index) => <code key={index} className="wrap-anywhere">{event}</code>)}
           </Alert>
         )}
-        <ol className="relative isolate mx-auto max-w-2xl before:absolute before:inset-y-4 before:left-4 before:-z-10 before:w-px before:bg-border">
+        <ol className="relative isolate w-full before:absolute before:inset-y-4 before:left-4 before:-z-10 before:w-px before:bg-border">
           <li className="sequence-node items-center pb-3">
             <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground"><Zap className="size-4" aria-hidden="true" /></span>
             <span className="min-w-0 text-sm"><span className="mr-2 font-semibold">Starts on</span><code className="wrap-anywhere">{trigger}</code></span>
