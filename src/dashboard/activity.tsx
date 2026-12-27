@@ -45,7 +45,7 @@ function ActivityContent({ initial, projects, workspace, restricted }: ActivityP
     <>
       <ActivityHeader activity={data} workspace={workspace} projects={projects} restricted={restricted} period={period} onPeriodChange={setPeriod} />
       {isError && <Alert className="mb-4 border-destructive/20 bg-destructive/5 text-destructive">Could not refresh activity. The panel shows the last available results.</Alert>}
-      <div className="card-grid" aria-busy={isPlaceholderData}>
+      <div aria-busy={isPlaceholderData}>
         <DeliveryActivity activity={data} projects={projects} workspace={workspace} />
       </div>
     </>
@@ -109,16 +109,16 @@ function DeliveryActivity({ activity, projects, workspace }: { activity: Activit
   ];
   return (
     <>
-      <dl className="grid grid-cols-2 gap-4 @min-[49rem]/detail:grid-cols-4">
+      <dl className="overview-metrics">
         {metrics.map(({ title, value, note }) => (
-          <div key={title} className="min-w-0 rounded-xl border bg-card p-4 sm:px-6">
+          <div key={title}>
             <dt className="text-[13px] text-muted-foreground">{title}</dt>
             <dd className="mt-1 text-2xl leading-tight font-medium tracking-tight tabular-nums">{value}</dd>
             <dd className="mt-1 text-xs text-muted-foreground">{note}</dd>
           </div>
         ))}
       </dl>
-      <div className="grid grid-cols-1 gap-4 @min-[49rem]/detail:grid-cols-[minmax(0,1.8fr)_minmax(19rem,1fr)]">
+      <div className="overview-panels">
         <Volume activity={activity} />
         {workspace ? <ProjectLinks workspace={workspace} project={projects[0]} /> : <ProjectList projects={projects} />}
       </div>
@@ -127,7 +127,7 @@ function DeliveryActivity({ activity, projects, workspace }: { activity: Activit
   );
 }
 
-const panel = 'overflow-clip p-0';
+const panel = 'border-0 bg-transparent p-0';
 const panelHeader = 'flex min-h-13 flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-6';
 const panelTitle = 'mb-0 text-sm font-medium tracking-normal';
 

@@ -498,7 +498,7 @@ dash.get('/p/:slug', async (c) => {
       <>
         <PageHeading title="Project settings">Manage Cloudflare, sender preferences, sign-in links, and API keys.</PageHeading>
         <div className="settings-panels">
-          <div className="min-w-0 space-y-4">
+          <div className="min-w-0 divide-y">
             {!c.get('productId') && (
               <Card>
                 <form id="domain" method="post" action={`/p/${p.slug}/domain`} className="space-y-4"
@@ -1550,13 +1550,13 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
     ),
     children: (
       <>
-        <Card aria-labelledby="sequence-flow-title" data-sequence-flow={JSON.stringify(flow)}>
+        <section className="detail-section" aria-labelledby="sequence-flow-title" data-sequence-flow={JSON.stringify(flow)}>
           <SequenceFlow {...flow} />
-        </Card>
-        <Card aria-labelledby="recent-enrollments-title">
+        </section>
+        <section className="detail-section bg-muted/55" aria-labelledby="recent-enrollments-title">
           <CardTitle id="recent-enrollments-title" icon={History}>Recent enrollments</CardTitle>
           <EnrollmentsTable rows={recent} trigger={s.trigger_event} />
-        </Card>
+        </section>
       </>
     ),
   });
@@ -2047,10 +2047,10 @@ dash.get('/p/:slug/inbox', async (c) => {
       </>
     ),
     children: (
-      <Card className="overflow-clip p-0" data-inbox-live={`${projectPath(p.slug, 'inbox')}?stamp=1`} data-stamp={stamp}>
+      <div data-inbox-live={`${projectPath(p.slug, 'inbox')}?stamp=1`} data-stamp={stamp}>
         <InboxTabs slug={p.slug} status={status} mailbox={mailbox} counts={counts} />
         <InboxTable rows={rows} slug={p.slug} empty={empty} />
-      </Card>
+      </div>
     ),
   });
 });
@@ -2243,7 +2243,7 @@ dash.get('/p/:slug/inbox/:id', async (c) => {
             <p className="text-xs leading-relaxed text-muted-foreground">Remote images are blocked so the sender can't tell you opened this. <a className={inlineLink} href={`${self}?images=1`}>Show images</a></p>
           )}
           {email.html == null ? (
-            <div className="rounded-lg border bg-background p-4 leading-relaxed whitespace-pre-wrap wrap-anywhere" dir="auto">
+            <div className="bg-background leading-relaxed whitespace-pre-wrap wrap-anywhere" dir="auto">
               {email.text}
             </div>
           ) : (
@@ -2253,7 +2253,7 @@ dash.get('/p/:slug/inbox/:id', async (c) => {
               sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
               referrerPolicy="no-referrer"
               srcDoc={mailDocument(email, images)}
-              className="block min-h-64 w-full rounded-lg border bg-white"
+              className="block min-h-64 w-full bg-white"
             />
           )}
         </DetailBlock>

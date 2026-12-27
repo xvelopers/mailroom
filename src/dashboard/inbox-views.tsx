@@ -126,7 +126,7 @@ export function InboxTable({ rows, slug, empty }: { rows: InboundMessage[]; slug
     );
   }
   return (
-    <ul aria-label="Messages" className="divide-y">
+    <ul aria-label="Messages" className="divide-y border-b bg-background">
       {rows.map((m) => {
         const Envelope = m.read_at ? MailOpen : Mail;
         const received = new Date(m.received_at);
