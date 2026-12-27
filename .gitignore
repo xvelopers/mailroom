@@ -1,0 +1,27 @@
+node_modules/
+.wrangler/
+.mcp-registry/
+.mcpregistry*
+/.mcp.json
+dist/
+release/
+coverage/
+*.log
+.DS_Store
+Thumbs.db
+
+# Local credentials, deployment settings and generated Wrangler config
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.deploy.example
+wrangler.deploy*.json
+secrets*.json
+*.pem
+*.key
+
+# Local databases and mail exports
+*.sqlite*
+*.db
+*.eml
+*.mbox

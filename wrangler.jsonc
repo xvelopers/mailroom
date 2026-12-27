@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mailroom-local",
+  "main": "src/index.ts",
+  "build": { "command": "npm run build", "watch_dir": "src" },
+  "assets": { "directory": "./dist", "binding": "ASSETS", "html_handling": "none" },
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "r2_buckets": [
+    { "binding": "BRAND_ASSETS", "bucket_name": "mailroom-assets-local" },
+    { "binding": "INBOX", "bucket_name": "mailroom-inbox-local" }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "mailroom-local",
+      "database_id": "local-mailroom",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "APP_URL": "http://localhost:8787",
+    "AWS_REGION": "us-east-1",
+    "ALLOWED_EMAILS": "",
+    "LOGIN_FROM": "Mailroom <no-reply@example.test>",
+    "SES_CONFIGURATION_SET": "mailroom",
+    "INBOX_WORKER": "mailroom-local"
+  }
+}

@@ -1,0 +1,2322 @@
+import { cn } from 'cn';
+import { Input } from './ui/input';
+import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { Archive, AtSign, Circle, CircleCheck, Braces, Eye, History, Inbox as InboxIcon, Mail, MessagesSquare, Paperclip, Search, ShieldAlert, SlidersHorizontal, Tag, Users, Workflow, Zap } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { renderToString } from 'react-dom/server';
+import type { Env, Product, Stream } from '../env';
+import type { DnsRecord, PushResult } from '../lib/cloudflare';
+import { dnsHost, publishedMap, zoneFile } from '../lib/dns';
+import { extractVariables } from '../lib/render';
+import { HttpError, parseJson } from '../lib/util';
+import { dashboardSession } from '../routes/auth';
+import { createSetupLink } from '../services/setupLinks';
+import {
+  awsStatus,
+  createApiKey,
+  getProductById,
+  createProduct,
+  deleteProduct,
+  fromAddress,
+  listApiKeys,
+  listIdentities,
+  setUpDomain,
+  refreshDomainStatus,
+  requireProduct,
+  revokeApiKey,
+  setupAws,
+  updateProduct,
+} from '../services/products';
+import { loginRenderOptions, loginSecretInfo, rotateLoginSecret } from '../services/login';
+import { sendEmail } from '../services/send';
+import { getSequence, listSequences, listSteps, requireSequence, sequenceStats, upsertSequence } from '../services/sequences';
+import {
+  deleteTemplate,
+  deleteVariant,
+  getTemplate,
+  listTemplates,
+  listTopics,
+  listVariants,
+  renderVariant,
+  requireTemplate,
+  upsertTemplate,
+  upsertTopic,
+} from '../services/templates';
+import { dashboardDocument, Flash } from './layout';
+import { DetailBlock, DetailJumpLink, DetailLayout, type DetailLayoutProps } from './detail-layout';
+import { SequenceFlow, type SequenceFlowProps } from './sequence-flow';
+import { ContactsTable, EnrollmentsTable, EventsTable, TopicsTable, type ContactRow, type EnrollmentRow } from './detail-tables';
+import { ContactActivity, ContactSidebar, contactPath, recipientLogs } from './contact-timeline';
+import { getContactTimeline, updateContactTopic } from '../services/contactTimeline';
+import { Alert } from './ui/alert';
+import { Badge } from './ui/badge';
+import { Button, buttonVariants } from './ui/button';
+import { Card, CardTitle } from './ui/card';
+import { Field, FieldLabel } from './ui/field';
+import { NativeSelect } from './ui/native-select';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
+import { Textarea } from './ui/textarea';
+import { ago, StatusPill } from './feedback';
+import { ActivityPanel, type ActivityProps } from './activity';
+import { activityPeriod, getActivity } from './activity-data';
+import { projectPath, type ShellProps } from './shell';
+import { DASHBOARD_PAGE_TYPE, type DashboardPage } from './page-data';
+import { deleteEventType, listEventTypes, sequencesUsing, upsertEventType } from '../services/events';
+import { productChecklist } from '../services/status';
+import { checkSenderLogoRecords, getSenderLogo, publishSenderLogo, saveSenderLogo, senderLogoRecords } from '../services/senderLogos';
+import { SenderLogoSettings } from './sender-logo';
+import {
+  addMailbox, enableInbox, getInboxDomain, inboxStamp, listMailboxes, removeMailbox, inboxCounts, inboxReady, listedAttachments, listInbox, mailDocument, hasRemoteImages,
+  markRead, parseStored, refreshInbox, requireInboundMessage, reviewInboxActivation, setInboxStatus, threadOf,
+} from '../services/inbox';
+import {
+  cloudflareOAuthConfigured, cloudflareOAuthProject, cloudflareStatus, cloudflareZoneChoices, disconnectCloudflare,
+  finishCloudflareOAuth, saveCloudflareZone, startCloudflareOAuth,
+} from '../services/projectCloudflare';
+import { CloudflareSettings } from './cloudflare-settings';
+import { AuthChecks, formatBytes, InboxTable, InboxTabs, inboxPath, messagePath, ReplyComposer, ReplyEntry } from './inbox-views';
+import { prepareReply, sendInboxReply, threadReplies } from '../services/inboxReplies';
+import { prepareForward, sendInboxForward } from '../services/inboxManualForward';
+import { ForwardComposer } from './inbox-forward';
+import { changePush, pushPublicKey, type PushSession } from '../services/inboxPush';
+import { addForward, listForwards, removeForward } from '../services/inboxForwarding';
+import { BrowserAlerts, ForwardingSettings } from './inbox-delivery';
+import type { InboxStatus } from '../env';
+
+/**
+ * Secrets shown once (new API keys, signing secrets) ride to the next page in a short-lived,
+ * HttpOnly cookie scoped to that page, never in the URL, and are deleted as soon as they're read.
+ */
+type Once = 'mr_once_key' | 'mr_once_admin_key' | 'mr_once_secret' | 'mr_once_setup';
+const putOnce = (c: Context, name: Once, path: string, value: string) =>
+  setCookie(c, name, value, { path, httpOnly: true, secure: true, sameSite: 'Strict', maxAge: 120 });
+function takeOnce(c: Context, name: Once, path: string): string | undefined {
+  const v = getCookie(c, name);
+  if (v) deleteCookie(c, name, { path });
+  return v;
+}
+
+type DashboardProduct = Product & { sender_logo_url: string | null };
+type DashEnv = { Bindings: Env; Variables: { email: string; productId: string | null; sessionHash: string; pushSession: PushSession; pageProducts?: DashboardProduct[] } };
+type C = Context<DashEnv>;
+export const dash = new Hono<DashEnv>();
+
+dash.use('*', async (c, next) => {
+  const session = await dashboardSession(c);
+  if (!session) return c.redirect('/login');
+  // Cheap CSRF guard on top of SameSite=Lax cookies.
+  if (c.req.method === 'POST') {
+    const origin = c.req.header('origin');
+    if (origin && origin !== new URL(c.req.url).origin) return c.text('Bad origin', 403);
+  }
+  c.set('email', session.email);
+  c.set('productId', session.productId);
+  c.set('sessionHash', session.sessionHash);
+  c.set('pushSession', session.pushSession);
+  c.header('Cache-Control', 'private, no-store');
+  if (session.productId && c.req.path !== '/cloudflare/callback') {
+    const project = await getProductById(c.env, session.productId);
+    if (!project) return c.text('Project not found', 404);
+    const root = `/p/${project.slug}`;
+    if (c.req.path === '/' && c.req.method === 'GET') return c.redirect(root);
+    if (c.req.path !== root && !c.req.path.startsWith(`${root}/`)) return c.text('Project access denied', 403);
+  }
+  await next();
+});
+
+const go = (c: C, path: string, msg: { ok?: string; err?: string } = {}) => {
+  const q = new URLSearchParams();
+  if (msg.ok) q.set('ok', msg.ok);
+  if (msg.err) q.set('err', msg.err);
+  const s = q.toString();
+  return c.redirect(s ? `${path}${path.includes('?') ? '&' : '?'}${s}` : path);
+};
+const cloudflareError = (error: unknown) =>
+  error instanceof HttpError ? error.message : 'Mailroom could not complete the Cloudflare operation. Try again.';
+
+/** Run a form action; on error, bounce back with the message instead of a 500. */
+async function act(c: C, back: string, fn: () => Promise<string | void>) {
+  try {
+    const ok = await fn();
+    return go(c, back, { ok: ok || 'Saved' });
+  } catch (e) {
+    return go(c, back, { err: e instanceof HttpError ? e.message : `Error: ${(e as Error).message}` });
+  }
+}
+
+const form = async (c: C) => (await c.req.parseBody({ all: true })) as Record<string, string | string[]>;
+const str = (v: unknown) => (Array.isArray(v) ? String(v[0] ?? '') : v == null ? '' : String(v));
+const flash = (c: C) => ({ ok: c.req.query('ok'), err: c.req.query('err') });
+
+const productNav = (workspace: Product, section: string) => ({ workspace, section });
+
+async function listDashboardProducts(env: Env) {
+  const { results } = await env.DB.prepare(
+    'SELECT p.*, l.logo_url AS sender_logo_url FROM products p LEFT JOIN product_sender_logos l ON l.product_id = p.id ORDER BY p.name',
+  ).all<DashboardProduct>();
+  return results;
+}
+
+async function requirePageProject(c: C, slug: string) {
+  const products = (await listDashboardProducts(c.env)).filter((product) => !c.get('productId') || product.id === c.get('productId'));
+  const project = products.find((candidate) => candidate.slug === slug);
+  if (!project) throw new HttpError(404, `Product "${slug}" not found`, 'not_found');
+  c.set('pageProducts', products);
+  return project;
+}
+
+async function Page(c: C, title: string, nav: ReturnType<typeof productNav> | { section: string } | undefined, body: ReactNode, { detail, detailHeader, products }: {
+  detail?: boolean;
+  detailHeader?: ShellProps['detailHeader'];
+  products?: DashboardProduct[];
+} = {}) {
+  const activeSlug = nav && 'workspace' in nav ? nav.workspace.slug : undefined;
+  const workspaces = (products ?? c.get('pageProducts') ?? await listDashboardProducts(c.env))
+    .filter((product) => !c.get('productId') || product.id === c.get('productId'))
+    .map(({ slug, name, domain, sender_logo_url }) => ({ slug, name, domain, logoUrl: sender_logo_url }));
+  const workspace = workspaces.find(({ slug }) => slug === activeSlug);
+  const page: DashboardPage = {
+    title,
+    shell: {
+      email: c.get('email'),
+      section: nav?.section ?? 'overview',
+      workspace,
+      workspaces,
+      detail,
+      detailHeader,
+    },
+    html: renderToString(<>{!detail && <Flash {...flash(c)} />}{body}</>),
+  };
+  c.header('Vary', 'Accept', { append: true });
+  if (c.req.header('Accept') === DASHBOARD_PAGE_TYPE) {
+    return c.body(JSON.stringify(page), 200, { 'Content-Type': `${DASHBOARD_PAGE_TYPE}; charset=utf-8` });
+  }
+  const url = new URL(c.req.url);
+  return c.html(await dashboardDocument(page, url.pathname + url.search));
+}
+
+function DetailPage(c: C, nav: ReturnType<typeof productNav>, { title, back, actions, ...layout }: Omit<DetailLayoutProps, 'notice'> & {
+  title: string;
+  back?: NonNullable<ShellProps['detailHeader']>['back'];
+  actions?: ReactNode;
+}) {
+  const message = flash(c);
+  const notice = message.ok || message.err ? (
+    <div className="space-y-2">
+      {message.ok && <Alert role="status" className="border-success/15 bg-success-soft text-success">{message.ok}</Alert>}
+      {message.err && <Alert className="border-destructive/20 bg-destructive/6 text-destructive">{message.err}</Alert>}
+    </div>
+  ) : undefined;
+  return Page(c, `${title} · ${nav.workspace.name}`, nav, <DetailLayout {...layout} notice={notice} />, {
+    detail: true,
+    detailHeader: { title, back, actionsHtml: actions ? renderToString(actions) : undefined },
+  });
+}
+
+function ActivityRegion(props: ActivityProps) {
+  return <div id="delivery-activity" data-activity={JSON.stringify(props)} dangerouslySetInnerHTML={{ __html: renderToString(<ActivityPanel {...props} />) }} />;
+}
+
+dash.get('/dashboard/activity', async (c) => {
+  const slug = c.req.query('project');
+  const project = slug ? await requireProduct(c.env, slug) : null;
+  return c.json(await getActivity(c.env, activityPeriod(c.req.query('days')), project?.id));
+});
+
+// =====================================================================
+// Home: products, AWS setup, admin keys
+// =====================================================================
+
+const inlineLink = cn(buttonVariants({ variant: 'link' }), 'inline h-auto rounded-sm border-0 p-0 text-[length:inherit] whitespace-normal underline decoration-muted-foreground/50 hover:decoration-current');
+
+function PageHeading({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <header className="space-y-1">
+      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      <p className="text-sm text-muted-foreground">{children}</p>
+    </header>
+  );
+}
+
+dash.get('/', async (c) => {
+  const view = c.req.query('view');
+  if (view === 'new') {
+    return Page(c, 'New project', { section: 'new' }, (
+      <div className="max-w-2xl">
+        <PageHeading title="New project">Create a workspace for one app and its sending domain.</PageHeading>
+        <Card className="mt-5">
+          <form method="post" action="/products" className="space-y-4">
+            <CardTitle>Project details</CardTitle>
+            <Field>
+              <FieldLabel htmlFor="project-name">Project name</FieldLabel>
+              <Input id="project-name" name="name" placeholder="My app" defaultValue={c.req.query('name') ?? ''} required />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="project-slug">Project slug</FieldLabel>
+              <Input id="project-slug" name="slug" placeholder="my-app" defaultValue={c.req.query('slug') ?? ''} required pattern={'[a-z0-9][a-z0-9._\\-]*'} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="project-domain">Root domain</FieldLabel>
+              <Input id="project-domain" name="domain" placeholder="example.com" defaultValue={c.req.query('domain') ?? ''} required data-clean-domain />
+              <p className="mt-1.5 text-xs text-muted-foreground">Mailroom creates separate auth and updates sending addresses under this domain.</p>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="project-language">Default language</FieldLabel>
+              <Input id="project-language" name="default_locale" defaultValue={c.req.query('default_locale') || 'en'} />
+            </Field>
+            <div className="mt-6 flex items-center justify-end gap-2">
+              <a href="/" className={buttonVariants({ variant: 'outline' })}>Cancel</a>
+              <Button type="submit">Create project</Button>
+            </div>
+          </form>
+        </Card>
+      </div>
+    ));
+  }
+  if (view === 'settings') {
+    const [aws, adminKeys] = await Promise.all([awsStatus(c.env), listApiKeys(c.env, null)]);
+    const newKey = takeOnce(c, 'mr_once_admin_key', '/');
+    return Page(c, 'Platform settings', { section: 'platform' }, (
+      <>
+        <PageHeading title="Platform settings">Manage the AWS connection and credentials shared across Mailroom.</PageHeading>
+        <div className="mt-5 grid items-start gap-4 lg:grid-cols-2">
+          <Card className="space-y-3">
+            <CardTitle>AWS SES</CardTitle>
+            {aws.ok ? (
+              <dl className="grid grid-cols-1 gap-1 text-sm sm:grid-cols-[minmax(6rem,9rem)_minmax(0,1fr)] sm:gap-x-3 sm:gap-y-2 [&_dt]:text-muted-foreground">
+                <dt>Region</dt>
+                <dd className="font-mono text-xs">{c.env.AWS_REGION}</dd>
+                <dt>Production access</dt>
+                <dd>{aws.ProductionAccessEnabled ? <StatusPill status="active" /> : <Badge variant="warning" className="whitespace-normal">sandbox: only verified recipients</Badge>}</dd>
+                <dt>Sending</dt>
+                <dd>{aws.SendingEnabled ? <StatusPill status="active" /> : <Badge variant="destructive">disabled</Badge>} <span className="text-muted-foreground text-xs leading-relaxed">{aws.EnforcementStatus}</span></dd>
+                {aws.SendQuota && (
+                  <>
+                    <dt>Last 24h</dt>
+                    <dd>
+                      {aws.SendQuota.SentLast24Hours} / {aws.SendQuota.Max24HourSend} <span className="text-muted-foreground text-xs leading-relaxed">({aws.SendQuota.MaxSendRate}/s)</span>
+                    </dd>
+                  </>
+                )}
+                <dt>Bounce/complaint feed</dt>
+                <dd>
+                  {aws.setupAt ? <StatusPill status="active" /> : <Badge variant="warning">not set up</Badge>}{' '}
+                  {aws.setupAt && !aws.subscribedAt && <span className="text-xs leading-relaxed text-muted-foreground">waiting for SNS confirmation</span>}
+                </dd>
+              </dl>
+            ) : (
+              <Alert className="border-destructive/20 bg-destructive/6 text-destructive">{aws.error}</Alert>
+            )}
+            <form method="post" action="/setup" className="flex flex-wrap items-center gap-2">
+              <Button type="submit" variant="outline">{aws.ok && aws.setupAt ? 'Re-run setup' : 'Run one-time setup'}</Button>
+              <span className="text-xs leading-relaxed text-muted-foreground"> Creates the SES configuration set and the SNS bounce/complaint feed. Safe to re-run.</span>
+            </form>
+          </Card>
+          <Card className="space-y-3">
+            <CardTitle>Admin API keys</CardTitle>
+            <p className="text-xs leading-relaxed text-muted-foreground">For agents and scripts managing every product. Product apps should use their own product key.</p>
+            {newKey && (
+              <Alert role="status" className="space-y-2 border-success/15 bg-success-soft text-success">
+                Copy it now, it won't be shown again:
+                <pre className="whitespace-pre-wrap break-all">{newKey}</pre>
+              </Alert>
+            )}
+            <KeyTable keys={adminKeys} />
+            <form method="post" action="/admin-keys" className="flex flex-wrap items-center gap-2">
+              <Input name="name" placeholder="Key name (e.g. claude-agent)" aria-label="Key name" className="min-w-32 flex-1" />
+              <Button type="submit" variant="outline">Create</Button>
+            </form>
+          </Card>
+        </div>
+      </>
+    ));
+  }
+
+  const period = activityPeriod(c.req.query('days'));
+  const [products, activity, identities] = await Promise.all([
+    listDashboardProducts(c.env),
+    getActivity(c.env, period),
+    c.env.DB.prepare('SELECT product_id, count(*) identities, sum(verified) verified FROM identities GROUP BY product_id')
+      .all<{ product_id: string; identities: number; verified: number }>(),
+  ]);
+  const sending = new Map(identities.results.map((item) => [item.product_id, item]));
+  const projects = products.map(({ id, slug, name, domain }) => ({
+    slug, name, domain, verified: sending.get(id)?.verified ?? 0, identities: sending.get(id)?.identities ?? 0,
+  }));
+  return Page(c, 'Overview', undefined, <ActivityRegion initial={activity} projects={projects} />, { products });
+});
+
+const KeyTable = ({ keys }: { keys: Awaited<ReturnType<typeof listApiKeys>> }) =>
+  keys.length === 0 ? (
+    <p className="text-muted-foreground text-xs leading-relaxed">No keys yet.</p>
+  ) : (
+    <Table aria-label="API keys">
+      <TableBody>
+        {keys.map((k) => (
+          <TableRow key={k.id}>
+            <TableCell>
+              <b>{k.name}</b>
+              <div className="font-mono text-xs leading-relaxed text-muted-foreground">{k.prefix}…</div>
+            </TableCell>
+            <TableCell className="text-xs leading-relaxed text-muted-foreground">used {ago(k.last_used_at)}</TableCell>
+            <TableCell className="text-right">
+              {k.revoked_at ? (
+                <Badge variant="destructive">revoked</Badge>
+              ) : (
+                <form method="post" action={`/keys/${k.id}/revoke`} data-confirm="Revoke this key? Apps using it will stop working.">
+                  <Button type="submit" variant="destructive" size="sm">Revoke</Button>
+                </form>
+              )}
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+
+dash.post('/products', async (c) => {
+  const f = await form(c);
+  try {
+    const p = await createProduct(c.env, { name: str(f.name), slug: str(f.slug), domain: str(f.domain), default_locale: str(f.default_locale) });
+    if (!c.env.AWS_ACCESS_KEY_ID || !c.env.AWS_SECRET_ACCESS_KEY) {
+      return go(c, projectPath(p.slug, 'domains'), { ok: 'Project created. Connect Amazon SES in Platform settings to begin sending.' });
+    }
+    return domainResult(c, p, await setUpDomain(c.env, p), 'Project created.');
+  } catch (e) {
+    const keep = new URLSearchParams({ view: 'new', name: str(f.name), slug: str(f.slug), domain: str(f.domain), default_locale: str(f.default_locale) });
+    return go(c, `/?${keep}`, { err: (e as Error).message });
+  }
+});
+
+dash.post('/setup', (c) => act(c, '/?view=settings', async () => (await setupAws(c.env)).join(' · ')));
+
+dash.post('/admin-keys', async (c) => {
+  const f = await form(c);
+  const k = await createApiKey(c.env, null, str(f.name) || 'Admin key');
+  putOnce(c, 'mr_once_admin_key', '/', k.key);
+  return c.redirect('/?view=settings');
+});
+
+dash.post('/keys/:id/revoke', async (c) => {
+  await revokeApiKey(c.env, c.req.param('id'));
+  return c.redirect(c.req.header('referer') || '/');
+});
+
+/** How to get the records in when Mailroom can't write them: one file to import, steps for the domain's host. */
+const DnsImport = ({ p, host, missing }: { p: Product; host: 'cloudflare' | null; missing: number }) => (
+  <Alert role="status">
+    {missing === 0 ? (
+      <>All records are in public DNS. Verification follows within a few minutes.</>
+    ) : host === 'cloudflare' ? (
+      <>
+        <b>{p.domain} is on Cloudflare. Add all {missing} missing records in one go:</b>
+        <ol className="mt-1.5 list-decimal space-y-1 pl-5">
+          <li>
+            <a className={inlineLink} href={`/p/${p.slug}/dns.txt`}>Download the records file</a>
+          </li>
+          <li>In Cloudflare, open {p.domain} → DNS → Records → Import and Export → Import, and choose the file.</li>
+          <li>
+            Leave <b>"Proxy imported DNS records" off</b> (the email records must be "DNS only"), then Import.
+          </li>
+        </ol>
+      </>
+    ) : (
+      <>
+        <b>Add the {missing} missing records below at {p.domain}'s DNS provider.</b> If it can import a zone (BIND) file,{' '}
+        <a className={inlineLink} href={`/p/${p.slug}/dns.txt`}>download the records file</a> and import it; otherwise add them one by one.
+      </>
+    )}
+  </Alert>
+);
+
+/** Zone (BIND) file with the records that aren't in public DNS yet, for the DNS provider's import. */
+dash.get('/p/:slug/dns.txt', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const ids = await listIdentities(c.env, p.id);
+  const records = dedupe(ids.flatMap((i) => parseJson<DnsRecord[]>(i.dns_records, [])));
+  const published = await publishedMap(records);
+  const file = zoneFile(p.domain, records.filter((_, n) => !published[n]), `Mailroom email records for ${p.name}. Import at your DNS provider (Cloudflare: DNS > Records > Import and Export; keep proxying off).`);
+  c.header('Content-Type', 'text/plain; charset=utf-8');
+  c.header('Content-Disposition', `attachment; filename="mailroom-${p.domain}.txt"`);
+  c.header('Cache-Control', 'no-store');
+  return c.body(file);
+});
+
+// =====================================================================
+// Product overview: domains + DNS, settings, API keys
+// =====================================================================
+
+dash.get('/p/:slug', async (c) => {
+  const p = await requirePageProject(c, c.req.param('slug'));
+  const view = c.req.query('view');
+  if (view !== 'domains' && view !== 'settings') {
+    const period = activityPeriod(c.req.query('days'));
+    const [activity, status] = await Promise.all([getActivity(c.env, period, p.id), productChecklist(c.env, p)]);
+    const ids = status.product.sending_domains;
+    return Page(c, p.name, productNav(p, 'overview'), (
+      <>
+        <ActivityRegion workspace={{ slug: p.slug, name: p.name, domain: p.domain }} initial={activity} projects={[{
+          slug: p.slug, name: p.name, domain: p.domain,
+          identities: ids.length, verified: ids.filter((item) => item.verified).length,
+          checklist: status.checklist.map(({ check, ok }) => ({ check, ok })),
+        }]} />
+      </>
+    ));
+  }
+  if (view === 'settings') {
+    const newSetupLink = takeOnce(c, 'mr_once_setup', `/p/${p.slug}`);
+    const [keys, loginSecret, senderLogo, choices] = await Promise.all([
+      listApiKeys(c.env, p.id), loginSecretInfo(c.env, p.id), getSenderLogo(c.env, p.id),
+      cloudflareZoneChoices(c.env, p).then((zones) => ({ zones, error: undefined })).catch((error) => ({
+        zones: [], error: cloudflareError(error),
+      })),
+    ]);
+    const connection = await cloudflareStatus(c.env, p);
+    const bimiRecords = senderLogoRecords(p, senderLogo);
+    const bimiStatus = c.req.query('bimi') === 'check' ? await checkSenderLogoRecords(bimiRecords) : undefined;
+    const newKey = takeOnce(c, 'mr_once_key', `/p/${p.slug}`);
+    const newLoginSecret = takeOnce(c, 'mr_once_secret', `/p/${p.slug}`);
+    const base = c.env.APP_URL.replace(/\/$/, '');
+    return Page(c, 'Project settings', productNav(p, 'settings'), (
+      <>
+        <PageHeading title="Project settings">Manage Cloudflare, sender preferences, sign-in links, and API keys.</PageHeading>
+        <div className="mt-5 grid items-start gap-4 xl:grid-cols-2">
+          <div className="min-w-0 space-y-4">
+            {!c.get('productId') && (
+              <Card>
+                <form id="domain" method="post" action={`/p/${p.slug}/domain`} className="space-y-4"
+                  data-confirm={`Change the root domain for ${p.name}? You’ll need to verify sending and set up inbox routing again.`}>
+                  <CardTitle>Project domain</CardTitle>
+                  <input type="hidden" name="project_id" value={p.id} />
+                  <input type="hidden" name="current_domain" value={p.domain} />
+                  <Field>
+                    <FieldLabel htmlFor="project-domain">Root domain</FieldLabel>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Input id="project-domain" name="domain" className="min-w-40 flex-1" defaultValue={p.domain} required data-clean-domain />
+                      <Button type="submit" variant="outline">Update domain</Button>
+                    </div>
+                  </Field>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    Changing this resets sending verification, disconnects the old Cloudflare zone and turns off inbox routing in Mailroom.
+                    Existing messages and mailbox names stay here. Review your reply-to address and app URLs separately.
+                  </p>
+                </form>
+              </Card>
+            )}
+            <CloudflareSettings product={p} status={connection} {...choices} oauth={cloudflareOAuthConfigured(c.env)} />
+          </div>
+          <Card>
+            <form method="post" action={`/p/${p.slug}/settings`} className="space-y-4">
+              <CardTitle>Sender settings</CardTitle>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="field-name">Product name</FieldLabel>
+                  <Input id="field-name" name="name" defaultValue={p.name} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="field-from_name">From name</FieldLabel>
+                  <Input id="field-from_name" name="from_name" defaultValue={p.from_name} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="field-auth_from_local">Auth sender</FieldLabel>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <Input className="min-w-24 flex-1" id="field-auth_from_local" name="auth_from_local" defaultValue={p.auth_from_local} />
+                    <span className="min-w-0 max-w-full break-all font-mono text-xs text-muted-foreground">@auth.{p.domain}</span>
+                  </div>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="field-updates_from_local">Updates sender</FieldLabel>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <Input className="min-w-24 flex-1" id="field-updates_from_local" name="updates_from_local" defaultValue={p.updates_from_local} />
+                    <span className="min-w-0 max-w-full break-all font-mono text-xs text-muted-foreground">@updates.{p.domain}</span>
+                  </div>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="field-reply_to">Reply-to (optional)</FieldLabel>
+                  <Input id="field-reply_to" name="reply_to" defaultValue={p.reply_to || ''} placeholder={`support@${p.domain}`} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="field-default_locale">Default language</FieldLabel>
+                  <Input id="field-default_locale" name="default_locale" defaultValue={p.default_locale} />
+                </Field>
+              </div>
+              <Field>
+                <FieldLabel htmlFor="field-preferences_url">Preferences URL: the app's page where users manage their emails</FieldLabel>
+                <Input id="field-preferences_url" name="preferences_url" defaultValue={p.preferences_url || ''} placeholder={`https://${p.domain}/settings`} />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="field-login_base_url">Login base URL: the app endpoint that {'{{ login_url }}'} links point to</FieldLabel>
+                <Input id="field-login_base_url" name="login_base_url" defaultValue={p.login_base_url || ''} placeholder={`https://api.${p.domain}/email/login`} />
+              </Field>
+              <Button type="submit">Save</Button>
+            </form>
+          </Card>
+
+          <SenderLogoSettings product={p} logo={senderLogo} records={bimiRecords} dnsStatus={bimiStatus} cloudflare={connection?.status === 'connected'} />
+
+          <Card id="login" className="space-y-3">
+            <CardTitle>Sign-in links</CardTitle>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Templates can use <code>{'{{ login_url "/path" }}'}</code> (or <code>days=3</code>) for a link that signs the user in. Mailroom signs it with this secret; the app checks it.
+            </p>
+            {newLoginSecret && (
+              <Alert role="status" className="space-y-2 border-success/15 bg-success-soft text-success">
+                Copy it into the app's server env now (e.g. <code>MAILROOM_LOGIN_SECRET</code>), it won't be shown again:
+                <pre className="whitespace-pre-wrap break-all">{newLoginSecret}</pre>
+              </Alert>
+            )}
+            <p className="text-xs leading-relaxed">
+              Base URL: {p.login_base_url ? <code>{p.login_base_url}</code> : <span className="text-muted-foreground">not set</span>}
+              <br />
+              Signing secret: {loginSecret.set ? <>set {ago(loginSecret.created_at!)}</> : <span className="text-muted-foreground">none yet</span>}
+            </p>
+            <form method="post" action={`/p/${p.slug}/login-secret`} data-confirm={loginSecret.set ? "Replace the signing secret? Links already sent stop working once the app uses the new one." : undefined}>
+              <Button type="submit" variant="outline">{loginSecret.set ? 'Rotate secret' : 'Create secret'}</Button>
+            </form>
+          </Card>
+
+          <Card id="setup-link" className="space-y-3">
+            <CardTitle>Sign-in link</CardTitle>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Signs someone in to {p.name}. The link works once, within 15 minutes.
+            </p>
+            {newSetupLink && (
+              <Alert role="status" className="space-y-2 border-success/15 bg-success-soft text-success">
+                Send this link (shown once):
+                <pre id="cp-setup" className="whitespace-pre-wrap break-all">{newSetupLink}</pre>
+                <Button type="button" variant="outline" size="sm" data-copy="cp-setup">Copy</Button>
+              </Alert>
+            )}
+            <form method="post" action={`/p/${p.slug}/setup-link`}>
+              <Button type="submit" variant="outline">Create sign-in link</Button>
+            </form>
+          </Card>
+
+          <Card className="space-y-3">
+            <CardTitle>API keys</CardTitle>
+            <p className="text-xs leading-relaxed text-muted-foreground">Use in {p.name}'s backend. Never ship to the browser.</p>
+            {newKey && (
+              <Alert role="status" className="space-y-2 border-success/15 bg-success-soft text-success">
+                Copy it now, it won't be shown again:
+                <pre className="whitespace-pre-wrap break-all">{newKey}</pre>
+              </Alert>
+            )}
+            <KeyTable keys={keys} />
+            <form method="post" action={`/p/${p.slug}/keys`} className="flex flex-wrap items-center gap-2">
+              <Input name="name" placeholder="Key name (e.g. production)" aria-label="Key name" className="min-w-32 flex-1" />
+              <Button type="submit" variant="outline">Create key</Button>
+            </form>
+            <details id="mcp" className="scroll-mt-20 space-y-3" open={!keys.length}>
+              <summary className="cursor-pointer text-sm font-medium hover:underline">Connect a coding agent (MCP)</summary>
+              <p className="text-sm text-muted-foreground">Use a dedicated {p.name} project key. The agent can edit this project and trigger real emails.</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium">Streamable HTTP</span>
+                <Button type="button" size="sm" variant="outline" data-copy="mcp-url">Copy URL</Button>
+              </div>
+              <pre id="mcp-url" className="whitespace-pre-wrap break-all">{base}/mcp</pre>
+              <p className="text-xs text-muted-foreground">Set the Authorization header to <code>Bearer &lt;project key&gt;</code>. Start with <code>get_status</code> to confirm the project.</p>
+              <div className="text-xs leading-relaxed">
+                <b>Claude Code</b> (run in the app's repo with MAILROOM_API_KEY in your environment)
+              </div>
+              <pre className="whitespace-pre-wrap break-all">{`claude mcp add --transport http mailroom ${base}/mcp --header "Authorization: Bearer $MAILROOM_API_KEY"`}</pre>
+              <div className="text-xs leading-relaxed">
+                <b>Codex</b> (~/.codex/config.toml, with MAILROOM_API_KEY in your environment)
+              </div>
+              <pre>{`[mcp_servers.mailroom]
+  url = "${base}/mcp"
+  bearer_token_env_var = "MAILROOM_API_KEY"`}</pre>
+              <div className="text-xs leading-relaxed">
+                <b>Then tell the agent</b>
+              </div>
+              <pre className="whitespace-pre-wrap break-all">Connect to Mailroom and run get_status. Confirm the project slug is {p.slug}. Review missing setup steps before changing anything.</pre>
+              <div className="text-xs leading-relaxed text-muted-foreground">
+                Getting started (public): <a className={inlineLink} href={`${base}/llms.txt`}>{base}/llms.txt</a>
+              </div>
+            </details>
+            <details className="space-y-2">
+              <summary className="cursor-pointer text-sm font-medium hover:underline">Quick start (REST)</summary>
+              <pre className="whitespace-pre-wrap break-all">{`# Auth email (sign-in link, code, reset)
+  curl -X POST ${base}/v1/send \\
+    -H "Authorization: Bearer $MAILROOM_API_KEY" -H "content-type: application/json" \\
+    -d '{"template":"login-code","to":"user@example.com","locale":"en","data":{"code":"123456"}}'
+
+  # Event (declare it first; starts / stops sequences)
+  curl -X POST ${base}/v1/events \\
+    -H "Authorization: Bearer $MAILROOM_API_KEY" -H "content-type: application/json" \\
+    -d '{"event":"user.signed_up","user":{"id":"u_1","email":"user@example.com","locale":"en","attributes":{"first_name":"Ana"}}}'`}</pre>
+            </details>
+          </Card>
+        </div>
+        {!c.get('productId') && (
+          <Card className="mt-4 border-destructive/30">
+            <CardTitle>Delete project</CardTitle>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Permanently delete {p.name}, including contacts, templates, sequences, messages, uploaded logos and API keys.
+              DNS records, SES identities and Cloudflare routing rules remain at their providers.
+            </p>
+            <form method="post" action={`/p/${p.slug}/delete`} className="mt-4"
+              data-confirm={`Permanently delete ${p.name} (${p.domain})? This cannot be undone.`}>
+              <input type="hidden" name="project_id" value={p.id} />
+              <input type="hidden" name="current_domain" value={p.domain} />
+              <Field>
+                <FieldLabel htmlFor="confirm-slug">Type <code>{p.slug}</code> to confirm deletion</FieldLabel>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input id="confirm-slug" name="confirm_slug" className="max-w-xs" autoComplete="off" required />
+                  <Button type="submit" variant="destructive">Delete project</Button>
+                </div>
+              </Field>
+            </form>
+          </Card>
+        )}
+      </>
+    ));
+  }
+
+  const ids = await listIdentities(c.env, p.id);
+  const push = c.req.query('push') ? parseJson<{ zone: string | null; results: PushResult[] }>(c.req.query('push'), { zone: null, results: [] }) : null;
+  const provisioned = ids.some((i) => i.dns_records !== '[]');
+  const allVerified = ids.length > 0 && ids.every((i) => i.verified);
+  const recordCount = dedupe(ids.flatMap((i) => parseJson<DnsRecord[]>(i.dns_records, []))).length;
+  // Only asked while something is still unverified: is the zone ours (Mailroom wrote the records) or not.
+  const connection = provisioned && !allVerified ? await cloudflareStatus(c.env, p) : null;
+  const zone = connection?.status === 'connected' ? { name: connection.zone_name } : null;
+  const allRecords = dedupe(ids.flatMap((i) => parseJson<DnsRecord[]>(i.dns_records, [])));
+  const [published, dnsProvider] = provisioned && !allVerified && !zone ? await Promise.all([publishedMap(allRecords), dnsHost(p.domain)]) : [allRecords.map(() => true), null];
+  const status = await productChecklist(c.env, p);
+  return Page(c, 'Sending domains', productNav(p, 'domains'), (
+    <>
+      <PageHeading title="Sending domains">
+        Set up email delivery and check DNS for {p.domain}.{' '}
+        {!c.get('productId') && <a className={inlineLink} href={projectPath(p.slug, 'settings') + '#domain'}>Change domain</a>}
+      </PageHeading>
+      <Card className="mt-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="mb-0">Sending domains</CardTitle>
+          <div className="flex flex-wrap items-center gap-2">
+            {provisioned && (
+              <form method="post" action={`/p/${p.slug}/refresh`}>
+                <Button type="submit" variant={allVerified ? 'outline' : 'default'}>Check status</Button>
+              </form>
+            )}
+            <form method="post" action={`/p/${p.slug}/provision`}>
+              <Button type="submit" variant={provisioned ? 'outline' : 'default'}>{provisioned ? 'Re-sync' : 'Set up sending domains'}</Button>
+            </form>
+          </div>
+        </div>
+        {push && (
+          <Alert className={push.results.some((r) => r.action === 'error') ? 'border-destructive/20 bg-destructive/6 text-destructive' : 'border-success/15 bg-success-soft text-success'}>
+            {push.zone ? (
+              <>
+                Cloudflare zone <b>{push.zone}</b>:{' '}
+                {push.results.map((r) => (
+                  <div key={r.record.type + r.record.name + r.record.value} className="text-xs leading-relaxed">
+                    <StatusPill status={r.action} /> <span className="font-mono text-xs">{r.record.type} {r.record.name}</span> {r.detail && <span>— {r.detail}</span>}
+                  </div>
+                ))}
+                <div className="mt-1.5 text-xs leading-relaxed">SES usually verifies within a few minutes. Mailroom re-checks automatically.</div>
+              </>
+            ) : (
+              <>This domain isn't in your Cloudflare account (or the API token can't see it). Add the records below at your DNS provider.</>
+            )}
+          </Alert>
+        )}
+        <div className="grid gap-4 lg:grid-cols-2">
+          {ids.map((i) => {
+            const recs = parseJson<DnsRecord[]>(i.dns_records, []);
+            const from = fromAddress(p, i.stream);
+            return (
+              <div key={i.id} className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 justify-between">
+                  <div>
+                    <Badge>{i.stream}</Badge> <b className="font-mono text-xs">{i.domain}</b>
+                  </div>
+                  {i.verified ? <StatusPill status="verified" /> : <StatusPill status={i.dkim_status || (recs.length ? 'pending' : 'not_started')} />}
+                </div>
+                <div className="my-1.5 text-xs leading-relaxed text-muted-foreground">
+                  Sends as <span className="font-mono text-xs">{from.header}</span>
+                  <br />
+                  DKIM: {i.dkim_status || '—'} · MAIL FROM ({i.mail_from_domain}): {i.mail_from_status || '—'} · checked {ago(i.last_checked_at)}
+                </div>
+                {i.last_error && <Alert className="border-destructive/20 bg-destructive/6 text-destructive">{i.last_error}</Alert>}
+              </div>
+            );
+          })}
+        </div>
+        {provisioned && !allVerified && !push && (
+          <Alert role="status">
+            {zone ? (
+              <>DNS for {p.domain} is in Mailroom's Cloudflare account (zone <b>{zone.name}</b>), so Mailroom adds these records itself. Verification usually takes a few minutes; it's checked every minute.</>
+            ) : (
+              <>
+                <b>{p.domain} isn't in Mailroom's Cloudflare account.</b> Whoever manages its DNS adds the records below (you can <a className={inlineLink} href={projectPath(p.slug, 'settings') + '#setup-link'}>send them a sign-in link</a>).
+              </>
+            )}
+          </Alert>
+        )}
+        {provisioned && !allVerified && !zone && <DnsImport p={p} host={dnsProvider} missing={published.filter((x) => !x).length} />}
+        {provisioned && (
+          <details className="space-y-2" open={!allVerified}>
+            <summary className="cursor-pointer text-sm font-medium hover:underline">DNS records ({recordCount})</summary>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Value</TableHead>
+                  <TableHead>Purpose</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {dedupe(ids.flatMap((i) => parseJson<DnsRecord[]>(i.dns_records, []))).map((r) => (
+                  <TableRow key={r.type + r.name + r.value}>
+                    <TableCell className="font-mono text-xs">{r.type}</TableCell>
+                    <TableCell className="min-w-32 font-mono text-xs whitespace-normal wrap-anywhere">{r.name}</TableCell>
+                    <TableCell className="min-w-32 font-mono text-xs whitespace-normal wrap-anywhere">
+                      {r.priority != null && `${r.priority} `}
+                      {r.value}
+                    </TableCell>
+                    <TableCell className="min-w-28 whitespace-normal text-xs leading-relaxed text-muted-foreground">{r.purpose}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </details>
+        )}
+      </Card>
+
+      <Card className="mt-4">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <CardTitle id="checklist" className="mb-0 scroll-mt-20">Checklist</CardTitle>
+          {status.ready ? <Badge variant="success">ready</Badge> : <Badge variant="warning">{status.checklist.filter((i) => !i.ok).length} to do</Badge>}
+        </div>
+        <Table aria-label="Sending checklist">
+          <TableBody>
+            {status.checklist.map((i) => (
+              <TableRow key={i.check}>
+                <TableCell className="w-8 align-top">
+                  {i.ok ? <CircleCheck className="size-4 text-success" aria-label="Ready" /> : <Circle className="size-4 text-muted-foreground" aria-label="To do" />}
+                </TableCell>
+                <TableCell className="whitespace-normal">
+                  <b>{i.check}</b>
+                  {i.detail && <div className="text-xs leading-relaxed text-muted-foreground whitespace-normal wrap-anywhere">{i.detail}</div>}
+                  {!i.ok && i.fix && <div className="text-xs leading-relaxed">{i.fix}</div>}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+        {status.notes.length > 0 && <div className="mt-2 text-xs leading-relaxed text-muted-foreground">{status.notes.join(' · ')}</div>}
+      </Card>
+
+    </>
+  ));
+});
+
+function dedupe(rs: DnsRecord[]) {
+  const seen = new Set<string>();
+  return rs.filter((r) => {
+    const k = `${r.type}|${r.name}|${r.value}`;
+    return seen.has(k) ? false : (seen.add(k), true);
+  });
+}
+
+/** After setting up a domain: say what happened, and what (if anything) a person still has to do. */
+function domainResult(c: C, p: Product, r: Awaited<ReturnType<typeof setUpDomain>>, lead = '') {
+  const back = projectPath(p.slug, 'domains');
+  if (r.error) return go(c, back, { err: `${lead} ${r.error.replace(/\.$/, '')}. Fix that, then try again from the Sending domains card.`.trim() });
+  if (!r.zone)
+    return go(c, back, {
+      ok: `${lead} Sending domains created in SES. ${p.domain} isn't in Mailroom's Cloudflare account, so add the DNS records below at its DNS provider, or send a setup link to whoever manages it.`.trim(),
+    });
+  const failed = r.results.filter((x) => x.action === 'error');
+  return c.redirect(`${back}&push=${encodeURIComponent(JSON.stringify(r))}${failed.length ? '' : `&ok=${encodeURIComponent(`${lead} Sending domains created and DNS added in Cloudflare. SES usually verifies within a few minutes.`.trim())}`}`);
+}
+
+/** Create/refresh the SES identities and (re)write the DNS records into Cloudflare when the zone is there. */
+dash.post('/p/:slug/provision', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  return domainResult(c, p, await setUpDomain(c.env, p));
+});
+
+dash.post('/p/:slug/refresh', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  return act(c, projectPath(p.slug, 'domains'), async () => {
+    const ids = await refreshDomainStatus(c.env, p);
+    return ids.every((i) => i.verified) ? 'Both sending domains are verified. You can send.' : 'Status refreshed. Still waiting on DNS/verification.';
+  });
+});
+
+// Setup links let a guest configure a project, but only a full dashboard session can
+// replace its domain or delete it. Reject stale forms even if a slug has been reused.
+async function projectAdminAction(c: C, run: (project: Product, fields: Awaited<ReturnType<typeof form>>) => Promise<Response>) {
+  if (c.get('productId')) return c.text('Administrator access required', 403);
+  const project = await requireProduct(c.env, c.req.param('slug')!);
+  const fields = await form(c);
+  const back = projectPath(project.slug, 'settings');
+  if (fields.project_id !== project.id || fields.current_domain !== project.domain) {
+    return go(c, back, { err: 'This project has changed. Check its current settings and try again.' });
+  }
+  try {
+    return await run(project, fields);
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+    return go(c, back, { err: error.message });
+  }
+}
+
+dash.post('/p/:slug/domain', (c) => projectAdminAction(c, async (p, fields) => {
+  const updated = await updateProduct(c.env, p, { domain: str(fields.domain) });
+  if (updated.domain === p.domain) return go(c, projectPath(p.slug, 'settings'), { ok: 'Domain unchanged.' });
+  return go(c, projectPath(p.slug, 'domains'), {
+    ok: `Domain updated to ${updated.domain}. Set up sending domains below, then turn on the inbox if needed. Old DNS and routing rules remain at your provider.`,
+  });
+}));
+
+dash.post('/p/:slug/delete', (c) => projectAdminAction(c, async (p, fields) => {
+  if (str(fields.confirm_slug).trim() !== p.slug) {
+    throw new HttpError(400, `Type "${p.slug}" to confirm deletion. Nothing was deleted.`, 'confirmation_required');
+  }
+  const { cleanupPending } = await deleteProduct(c.env, p);
+  return go(c, '/', { ok: `${p.name} deleted.${cleanupPending ? ' Stored files are still being removed.' : ''}` });
+}));
+
+dash.post('/p/:slug/settings', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const f = await form(c);
+  return act(c, projectPath(p.slug, 'settings'), async () => {
+    await updateProduct(c.env, p, {
+      name: str(f.name),
+      from_name: str(f.from_name),
+      auth_from_local: str(f.auth_from_local),
+      updates_from_local: str(f.updates_from_local),
+      reply_to: str(f.reply_to),
+      default_locale: str(f.default_locale),
+      preferences_url: str(f.preferences_url),
+      login_base_url: str(f.login_base_url),
+    });
+  });
+});
+
+const cloudflareSettingsPath = (product: Product) => `/p/${product.slug}?view=settings`;
+
+dash.post('/p/:slug/cloudflare/connect', async (c) => {
+  const product = await requireProduct(c.env, c.req.param('slug'));
+  try {
+    const authorize = await startCloudflareOAuth(c.env, product, c.get('sessionHash'));
+    return c.redirect(authorize, 303);
+  } catch (error) {
+    return go(c, cloudflareSettingsPath(product), { err: cloudflareError(error) });
+  }
+});
+
+dash.get('/cloudflare/callback', async (c) => {
+  c.header('Referrer-Policy', 'no-referrer');
+  const state = c.req.query('state') || '';
+  const sessionHash = c.get('sessionHash');
+  const productId = await cloudflareOAuthProject(c.env, state, sessionHash);
+  if (!productId) return c.text('Cloudflare authorization expired. Open Project settings and connect again.', 400);
+  if (c.get('productId') && c.get('productId') !== productId) return c.text('Project access denied', 403);
+  const product = await getProductById(c.env, productId);
+  if (!product) return c.text('Project not found', 404);
+  try {
+    await finishCloudflareOAuth(c.env, product, sessionHash, state, c.req.query('code'));
+    return go(c, cloudflareSettingsPath(product), { ok: 'Cloudflare authorized. Review the selected zone in Project settings.' });
+  } catch (error) {
+    return go(c, cloudflareSettingsPath(product), { err: cloudflareError(error) });
+  }
+});
+
+dash.post('/p/:slug/cloudflare/zone', async (c) => {
+  const product = await requireProduct(c.env, c.req.param('slug'));
+  try {
+    await saveCloudflareZone(c.env, product, str((await form(c)).zone_id));
+    return go(c, cloudflareSettingsPath(product), { ok: `Verified ${product.domain} in Cloudflare` });
+  } catch (error) {
+    return go(c, cloudflareSettingsPath(product), { err: cloudflareError(error) });
+  }
+});
+
+dash.post('/p/:slug/cloudflare/disconnect', async (c) => {
+  const product = await requireProduct(c.env, c.req.param('slug'));
+  try {
+    await disconnectCloudflare(c.env, product);
+    return go(c, cloudflareSettingsPath(product), { ok: 'Cloudflare disconnected from this project' });
+  } catch (error) {
+    return go(c, cloudflareSettingsPath(product), { err: cloudflareError(error) });
+  }
+});
+
+dash.post('/p/:slug/sender-logo', bodyLimit({ maxSize: 64 * 1024 }), async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  return act(c, projectPath(p.slug, 'settings'), async () => {
+    const fields = await c.req.parseBody();
+    const upload = fields.logo_file;
+    await saveSenderLogo(c.env, p, {
+      logoUrl: str(fields.logo_url),
+      certificateUrl: str(fields.certificate_url),
+      upload: upload instanceof File && upload.name ? upload : undefined,
+    });
+    return 'Sender logo settings saved.';
+  });
+});
+
+dash.post('/p/:slug/sender-logo/publish', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  return act(c, projectPath(p.slug, 'settings'), () => publishSenderLogo(c.env, p));
+});
+
+dash.post('/p/:slug/login-secret', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const { secret } = await rotateLoginSecret(c.env, p);
+  putOnce(c, 'mr_once_secret', `/p/${p.slug}`, secret);
+  return c.redirect(projectPath(p.slug, 'settings') + '#login');
+});
+
+dash.post('/p/:slug/setup-link', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const link = await createSetupLink(c.env, p);
+  putOnce(c, 'mr_once_setup', `/p/${p.slug}`, link.url);
+  return c.redirect(projectPath(p.slug, 'settings') + '#setup-link');
+});
+
+dash.post('/p/:slug/keys', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const f = await form(c);
+  const k = await createApiKey(c.env, p.id, str(f.name) || 'API key');
+  putOnce(c, 'mr_once_key', `/p/${p.slug}`, k.key);
+  return c.redirect(projectPath(p.slug, 'settings'));
+});
+
+// =====================================================================
+// Templates
+// =====================================================================
+
+dash.get('/p/:slug/templates', async (c) => {
+  const p = await requirePageProject(c, c.req.param('slug'));
+  const [rows, topics] = await Promise.all([listTemplates(c.env, p.id), listTopics(c.env, p.id)]);
+  const groups: Record<Stream, typeof rows> = { auth: rows.filter((r) => r.stream === 'auth'), updates: rows.filter((r) => r.stream === 'updates') };
+  return Page(
+    c,
+    `Templates · ${p.name}`,
+    productNav(p, 'templates'),
+    <>
+      <PageHeading title="Templates">Each template has one variant per language (and optional named variants). Agents can push them via <code>PUT /v1/templates/:key</code>.</PageHeading>
+      <div className="mt-5 grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
+        <div className="min-w-0 space-y-4">
+          {(['auth', 'updates'] as Stream[]).map((s) => (
+            <Card key={s}>
+              <CardTitle>
+                {s === 'auth' ? 'Auth' : 'Updates'} <span className="text-muted-foreground">· {s}.{p.domain}</span>
+              </CardTitle>
+              {groups[s].length === 0 ? (
+                <div className="py-9 text-center text-sm text-muted-foreground">None yet.</div>
+              ) : (
+                <Table aria-label={`${s} templates`}>
+                  <TableBody>
+                    {groups[s].map((t) => (
+                      <TableRow key={t.key}>
+                        <TableCell>
+                          <a className={inlineLink} href={`/p/${p.slug}/templates/${t.key}`}>
+                            <b>{t.name}</b>
+                          </a>
+                          <div className="font-mono text-xs leading-relaxed text-muted-foreground">{t.key}</div>
+                        </TableCell>
+                        <TableCell className="text-xs leading-relaxed">{t.topic ? <Badge>{t.topic}</Badge> : null}</TableCell>
+                        <TableCell className="text-xs leading-relaxed font-mono">{t.variant_list || <Badge variant="warning">empty</Badge>}</TableCell>
+                        <TableCell className="text-xs leading-relaxed text-muted-foreground text-right">{ago(t.updated_at)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </Card>
+          ))}
+        </div>
+        <Card>
+          <form method="post" action={`/p/${p.slug}/templates`} className="space-y-4">
+            <CardTitle>New template</CardTitle>
+            <Field>
+              <FieldLabel htmlFor="field-key">Key</FieldLabel>
+              <Input id="field-key" name="key" placeholder="welcome" required pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]*" />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="field-name">Name</FieldLabel>
+              <Input id="field-name" name="name" placeholder="Welcome email" />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="field-stream">Stream</FieldLabel>
+              <NativeSelect id="field-stream" name="stream">
+                <option value="updates">updates (can be unsubscribed)</option>
+                <option value="auth">auth (OTP, magic links, resets)</option>
+              </NativeSelect>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="field-topic">Topic (updates only)</FieldLabel>
+              <Input id="field-topic" name="topic" list="topics" placeholder="onboarding" />
+              <datalist id="topics">
+                {topics.map((t) => (
+                  <option key={t.key} value={t.key} />
+                ))}
+              </datalist>
+            </Field>
+            <Button type="submit">Create & edit</Button>
+          </form>
+        </Card>
+      </div>
+    </>,
+  );
+});
+
+dash.post('/p/:slug/templates', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const f = await form(c);
+  const key = str(f.key).trim();
+  try {
+    if (await getTemplate(c.env, p.id, key)) throw new HttpError(409, `Template "${key}" already exists`);
+    await upsertTemplate(c.env, p, key, {
+      name: str(f.name) || key,
+      stream: str(f.stream) as Stream,
+      topic: str(f.topic) || null,
+      variants: [
+        {
+          locale: p.default_locale,
+          subject: 'Hello {{ user.first_name | "there" }}',
+          html: `<!doctype html>\n<html>\n<body style="margin:0;padding:24px;background:#f6f6f6;font-family:Arial,sans-serif">\n  <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:8px">\n    <tr><td style="padding:32px">\n      <h1 style="margin:0 0 16px;font-size:22px">Hi {{ user.first_name | "there" }},</h1>\n      <p style="margin:0 0 16px;line-height:1.5">Write your email here.</p>\n      <p style="margin:0;color:#888;font-size:12px">{{ product.name }}{{#if preferences_url}} · <a href="{{ preferences_url }}" style="color:#888">Manage emails</a>{{/if}}</p>\n    </td></tr>\n  </table>\n</body>\n</html>`,
+        },
+      ],
+      sample_data: { user: { first_name: 'Ana' } },
+    });
+    return c.redirect(`/p/${p.slug}/templates/${key}`);
+  } catch (e) {
+    return go(c, `/p/${p.slug}/templates`, { err: (e as Error).message });
+  }
+});
+
+dash.get('/p/:slug/templates/:key', async (c) => {
+  const p = await requirePageProject(c, c.req.param('slug'));
+  const t = await requireTemplate(c.env, p.id, c.req.param('key'));
+  const [variants, topics] = await Promise.all([listVariants(c.env, t.id), listTopics(c.env, p.id)]);
+  const wantNew = c.req.query('new') === '1';
+  const locale = c.req.query('locale');
+  const variant = c.req.query('variant') || 'default';
+  const current = wantNew ? null : variants.find((v) => v.locale === locale && v.variant === variant) || variants[0] || null;
+  const usedIn = (
+    await c.env.DB.prepare(
+      'SELECT s.key, s.name FROM sequence_steps st JOIN sequences s ON s.id = st.sequence_id WHERE s.product_id = ? AND st.template_key = ? GROUP BY s.id',
+    )
+      .bind(p.id, t.key)
+      .all<{ key: string; name: string }>()
+  ).results;
+  const vars = extractVariables(...variants.flatMap((v) => [v.subject, v.html, v.text]));
+  const tbase = `/p/${p.slug}/templates/${t.key}`;
+  return DetailPage(c, productNav(p, 'templates'), {
+    title: t.name,
+    back: { href: projectPath(p.slug, 'templates'), label: 'Back to templates' },
+    metadata: (
+      <>
+        <code>{t.key}</code>
+        <Badge variant="brand">{t.stream}</Badge>
+        {t.topic && <Badge>{t.topic}</Badge>}
+        <span>{fromAddress(p, t.stream, t).header}</span>
+      </>
+    ),
+    updated: <time dateTime={new Date(t.updated_at).toISOString()}>Updated {ago(t.updated_at)}</time>,
+    actions: (
+      <>
+        <DetailJumpLink href="#template-preview">Preview</DetailJumpLink>
+        <form method="post" action={`${tbase}/delete`} data-confirm="Delete this template and all its variants?">
+          <Button type="submit" variant="destructive" size="sm">Delete template</Button>
+        </form>
+        <Button type="submit" size="sm" form="editor">Save {current ? `${current.locale}${current.variant !== 'default' ? ' · ' + current.variant : ''}` : 'variant'}</Button>
+      </>
+    ),
+    wideSidebar: true,
+    sidebarLabel: 'Template preview and related information',
+    sidebar: (
+      <>
+        <DetailBlock title="Live preview" id="template-preview" icon={Eye}>
+          <div className="flex flex-wrap items-center gap-2 justify-between">
+            <div role="group" aria-label="Preview format" className="flex gap-1 rounded-lg bg-muted p-1">
+              <Button type="button" variant="ghost" size="sm" className="aria-pressed:bg-background aria-pressed:border-border" data-view="html" aria-pressed="true">HTML</Button>
+              <Button type="button" variant="ghost" size="sm" className="aria-pressed:bg-background aria-pressed:border-border" data-view="text" aria-pressed="false">Text</Button>
+            </div>
+            <span className="text-xs leading-relaxed text-muted-foreground" id="pv-status" role="status" />
+          </div>
+          <p className="text-sm"><span className="text-muted-foreground">Subject</span> <b id="pv-subject" /></p>
+          <iframe id="pv-html" title="Email preview" className="preview-frame" sandbox="" />
+          <pre id="pv-text" className="preview-text" style={{ display: 'none' }} />
+        </DetailBlock>
+        <DetailBlock title="Sample data" icon={Braces}>
+          <p className="text-xs leading-relaxed text-muted-foreground mb-2">
+            Variables found: {vars.length ? vars.map((v) => <code key={v} className="mr-1">{v}</code>) : 'none'}. Always available:{' '}
+            <code>user.*</code> <code>product.name</code> <code>email</code> <code>unsubscribe_url</code>.
+          </p>
+          <Textarea aria-label="Sample data JSON" form="editor" name="sample_data" rows={6} spellCheck={false} defaultValue={JSON.stringify(parseJson(t.sample_data, {}), null, 2)} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Input aria-label="Test recipient" form="editor" name="test_to" type="email" placeholder="Send a test to…" className="flex-1" />
+            <Button type="submit" variant="outline" form="editor" formAction={`${tbase}/test`} formNoValidate>Send test</Button>
+          </div>
+        </DetailBlock>
+        {usedIn.length > 0 && (
+          <DetailBlock title="Used in sequences" icon={Workflow}>
+            <ul className="space-y-2">
+              {usedIn.map((s) => <li key={s.key}><a className={inlineLink} href={`/p/${p.slug}/sequences/${s.key}`}>{s.name}</a></li>)}
+            </ul>
+          </DetailBlock>
+        )}
+      </>
+    ),
+    children: (
+      <form method="post" action={tbase} id="editor" data-preview={`${tbase}/preview`} className="detail-stack">
+        <DetailBlock title="Variants">
+          <nav aria-label="Template variants" className="flex flex-wrap gap-1 rounded-lg bg-muted p-1">
+            {variants.map((v) => (
+              <a key={v.id} href={`${tbase}?locale=${encodeURIComponent(v.locale)}&variant=${encodeURIComponent(v.variant)}`} className={buttonVariants({ variant: v.id === current?.id ? 'outline' : 'ghost', size: 'sm' })} aria-current={v.id === current?.id ? 'page' : undefined}>
+                {v.locale}{v.variant !== 'default' && <span className="text-muted-foreground"> · {v.variant}</span>}
+              </a>
+            ))}
+            <a href={`${tbase}?new=1`} className={buttonVariants({ variant: wantNew ? 'outline' : 'ghost', size: 'sm' })} aria-current={wantNew ? 'page' : undefined}>Add variant</a>
+          </nav>
+          <div className="detail-form-grid">
+            <Field>
+              <FieldLabel htmlFor="field-locale">Language</FieldLabel>
+              <Input id="field-locale" name="locale" defaultValue={current?.locale || ''} placeholder="e.g. es, pt-BR" required />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="field-variant">Variant</FieldLabel>
+              <Input id="field-variant" name="variant" defaultValue={current?.variant || 'default'} />
+            </Field>
+          </div>
+          <input type="hidden" name="orig_locale" defaultValue={current?.locale || ''} />
+          <input type="hidden" name="orig_variant" defaultValue={current?.variant || ''} />
+        </DetailBlock>
+        <DetailBlock title="Email content">
+          <Field>
+            <FieldLabel htmlFor="field-subject">Subject</FieldLabel>
+            <Input id="field-subject" name="subject" defaultValue={current?.subject || ''} required />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="field-html">HTML</FieldLabel>
+            <Textarea id="field-html" name="html" rows={12} spellCheck={false} defaultValue={current?.html || ''} />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="field-text">Plain text (optional: generated from HTML when empty)</FieldLabel>
+            <Textarea id="field-text" name="text" rows={6} spellCheck={false} defaultValue={current?.text || ''} />
+          </Field>
+        </DetailBlock>
+        <DetailBlock title="Template settings">
+          <div className="detail-form-grid">
+            <Field>
+              <FieldLabel htmlFor="field-name">Name</FieldLabel>
+              <Input id="field-name" name="name" defaultValue={t.name} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="field-from_name">From name (empty = product's "{p.from_name}")</FieldLabel>
+              <Input id="field-from_name" name="from_name" defaultValue={t.from_name || ''} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="field-from_local">From address (before @{t.stream}.{p.domain})</FieldLabel>
+              <Input id="field-from_local" name="from_local" defaultValue={t.from_local || ''} placeholder={t.stream === 'auth' ? p.auth_from_local : p.updates_from_local} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="field-reply_to">Reply-to (empty = product's)</FieldLabel>
+              <Input id="field-reply_to" name="reply_to" defaultValue={t.reply_to || ''} placeholder={p.reply_to || ''} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="field-topic">Topic {t.stream === 'auth' && '(n/a for auth)'}</FieldLabel>
+              <Input id="field-topic" name="topic" defaultValue={t.topic || ''} list="topics" disabled={t.stream === 'auth'} />
+              <datalist id="topics">
+                {topics.map((x) => (
+                  <option key={x.key} value={x.key} />
+                ))}
+              </datalist>
+            </Field>
+          </div>
+          {current && variants.length > 1 && (
+            <Button type="submit" variant="destructive" formAction={`${tbase}/delete-variant`} formNoValidate data-confirm="Delete this variant?">Delete variant</Button>
+          )}
+        </DetailBlock>
+      </form>
+    ),
+  });
+});
+
+dash.post('/p/:slug/templates/:key', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const t = await requireTemplate(c.env, p.id, c.req.param('key'));
+  const f = await form(c);
+  const locale = str(f.locale).trim();
+  const variant = str(f.variant).trim() || 'default';
+  const back = `/p/${p.slug}/templates/${t.key}?locale=${encodeURIComponent(locale)}&variant=${encodeURIComponent(variant)}`;
+  return act(c, back, async () => {
+    let sample: Record<string, unknown> | undefined;
+    try {
+      sample = str(f.sample_data).trim() ? JSON.parse(str(f.sample_data)) : {};
+    } catch {
+      throw new HttpError(400, 'Sample data must be valid JSON');
+    }
+    await upsertTemplate(c.env, p, t.key, {
+      name: str(f.name) || undefined,
+      topic: f.topic === undefined ? undefined : str(f.topic) || null,
+      from_name: f.from_name === undefined ? undefined : str(f.from_name),
+      from_local: f.from_local === undefined ? undefined : str(f.from_local),
+      reply_to: f.reply_to === undefined ? undefined : str(f.reply_to),
+      sample_data: sample,
+      variants: [{ locale, variant, subject: str(f.subject), html: str(f.html), text: str(f.text) }],
+      replace_variants: false,
+    });
+    // Renamed locale/variant: remove the old row so it doesn't linger as a duplicate.
+    const ol = str(f.orig_locale), ov = str(f.orig_variant);
+    if (ol && (ol !== locale || ov !== variant)) await deleteVariant(c.env, t.id, ol, ov || 'default');
+  });
+});
+
+dash.post('/p/:slug/templates/:key/delete-variant', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const t = await requireTemplate(c.env, p.id, c.req.param('key'));
+  const f = await form(c);
+  return act(c, `/p/${p.slug}/templates/${t.key}`, async () => {
+    await deleteVariant(c.env, t.id, str(f.orig_locale), str(f.orig_variant) || 'default');
+    return 'Variant deleted';
+  });
+});
+
+dash.post('/p/:slug/templates/:key/delete', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  try {
+    await deleteTemplate(c.env, p.id, c.req.param('key'));
+    return go(c, `/p/${p.slug}/templates`, { ok: 'Template deleted' });
+  } catch (e) {
+    return go(c, `/p/${p.slug}/templates/${c.req.param('key')}`, { err: (e as Error).message });
+  }
+});
+
+/** Live preview for the editor: renders unsaved content with the sample data. */
+dash.post('/p/:slug/templates/:key/preview', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const b = await c.req.json<{ subject: string; html: string; text: string; sample_data: string }>();
+  let data: Record<string, unknown> = {};
+  try {
+    data = JSON.parse(b.sample_data || '{}');
+  } catch {
+    return c.json({ error: 'Sample data is not valid JSON' }, 400);
+  }
+  try {
+    const login = await loginRenderOptions(c.env, p, [b.subject, b.html, b.text], (data.user as { id?: string } | undefined)?.id, 'fake');
+    const r = renderVariant(b, { product: { name: p.name, domain: p.domain }, email: 'preview@example.com', unsubscribe_url: '#unsubscribe', preferences_url: '#preferences', ...data }, login);
+    return c.json(r);
+  } catch (e) {
+    return c.json({ error: (e as Error).message }, 400);
+  }
+});
+
+dash.post('/p/:slug/templates/:key/test', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const t = await requireTemplate(c.env, p.id, c.req.param('key'));
+  const f = await form(c);
+  const back = `/p/${p.slug}/templates/${t.key}?locale=${encodeURIComponent(str(f.orig_locale))}&variant=${encodeURIComponent(str(f.orig_variant) || 'default')}`;
+  return act(c, back, async () => {
+    const to = str(f.test_to).trim();
+    if (!to) throw new HttpError(400, 'Enter an email to send the test to');
+    const data = parseJson<Record<string, unknown>>(str(f.sample_data), {});
+    const res = await sendEmail(c.env, p, { template: t.key, to, locale: str(f.orig_locale), variant: str(f.orig_variant) || undefined, data, user: { email: to }, test: true });
+    if (res.status !== 'sent') throw new HttpError(400, `Not sent (${res.status}): ${res.reason}`);
+    return `Test sent to ${to} (saved version of ${res.locale}${res.variant !== 'default' ? ' · ' + res.variant : ''})`;
+  });
+});
+
+// =====================================================================
+// Sequences
+// =====================================================================
+
+dash.get('/p/:slug/sequences', async (c) => {
+  const p = await requirePageProject(c, c.req.param('slug'));
+  const rows = await listSequences(c.env, p.id);
+  const events = await listEventTypes(c.env, p.id);
+  return Page(
+    c,
+    `Sequences · ${p.name}`,
+    productNav(p, 'sequences'),
+    <>
+      <PageHeading title="Sequences">An event starts a sequence; each email waits a set time after the previous one. Exit events stop it.</PageHeading>
+      <div className="mt-5 grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
+        <Card>
+          {rows.length === 0 ? (
+            <div className="py-9 text-center text-sm text-muted-foreground">No sequences yet.</div>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Sequence</TableHead>
+                  <TableHead>Starts on</TableHead>
+                  <TableHead>Emails</TableHead>
+                  <TableHead>In progress</TableHead>
+                  <TableHead>Status</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((s) => (
+                  <TableRow key={s.key}>
+                    <TableCell>
+                      <a className={inlineLink} href={`/p/${p.slug}/sequences/${s.key}`}>
+                        <b>{s.name}</b>
+                      </a>
+                      <div className="font-mono text-xs leading-relaxed text-muted-foreground">{s.key}</div>
+                    </TableCell>
+                    <TableCell className="font-mono text-xs leading-relaxed">
+                      {s.trigger_event}
+                      <div className="text-muted-foreground">{s.entry === 'every_time' ? 'every time' : 'once per user'}</div>
+                    </TableCell>
+                    <TableCell>{s.step_count}</TableCell>
+                    <TableCell>{s.active_count}</TableCell>
+                    <TableCell>
+                      <StatusPill status={s.status} />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </Card>
+        <Card>
+          <form method="post" action={`/p/${p.slug}/sequences`} className="space-y-4">
+            <CardTitle>New sequence</CardTitle>
+            <Field>
+              <FieldLabel htmlFor="field-key">Key</FieldLabel>
+              <Input id="field-key" name="key" placeholder="onboarding" required pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]*" />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="field-name">Name</FieldLabel>
+              <Input id="field-name" name="name" placeholder="Onboarding" />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="field-trigger_event">Starts on event</FieldLabel>
+              <NativeSelect id="field-trigger_event" name="trigger_event" required>
+                <option value="">Choose a declared event…</option>
+                {events.map((e) => (
+                  <option key={e.name} value={e.name}>{e.name}</option>
+                ))}
+              </NativeSelect>
+              {events.length === 0 && (
+                <div className="text-xs leading-relaxed text-muted-foreground">
+                  <a className={inlineLink} href={`/p/${p.slug}/events`}>Declare an event</a> first.
+                </div>
+              )}
+            </Field>
+            <Button type="submit" disabled={events.length === 0}>Create</Button>
+          </form>
+        </Card>
+      </div>
+    </>,
+  );
+});
+
+dash.post('/p/:slug/sequences', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const f = await form(c);
+  const key = str(f.key).trim();
+  try {
+    if (await getSequence(c.env, p.id, key)) throw new HttpError(409, `Sequence "${key}" already exists`);
+    await upsertSequence(c.env, p, key, { name: str(f.name) || key, trigger_event: str(f.trigger_event).trim(), status: 'paused', steps: [] });
+    return go(c, `/p/${p.slug}/sequences/${key}`, { ok: 'Created (paused). Add steps, then activate.' });
+  } catch (e) {
+    return go(c, `/p/${p.slug}/sequences`, { err: (e as Error).message });
+  }
+});
+
+dash.get('/p/:slug/sequences/:key', async (c) => {
+  const p = await requirePageProject(c, c.req.param('slug'));
+  const s = await requireSequence(c.env, p.id, c.req.param('key'));
+  const [steps, templates, stats, events] = await Promise.all([listSteps(c.env, s.id), listTemplates(c.env, p.id), sequenceStats(c.env, s.id), listEventTypes(c.env, p.id)]);
+  const perStep = new Map(
+    (
+      await c.env.DB.prepare(
+        `SELECT step_id, count(*) n FROM messages WHERE product_id = ? AND step_id IS NOT NULL AND enrollment_id IN (SELECT id FROM enrollments WHERE sequence_id = ?) AND status IN ('sent','delivered') GROUP BY step_id`,
+      )
+        .bind(p.id, s.id)
+        .all<{ step_id: string; n: number }>()
+    ).results.map((r) => [r.step_id, r.n]),
+  );
+  const recent = (
+    await c.env.DB.prepare(
+      `SELECT e.*, ct.email FROM enrollments e JOIN contacts ct ON ct.id = e.contact_id WHERE e.sequence_id = ? ORDER BY e.updated_at DESC LIMIT 25`,
+    )
+      .bind(s.id)
+      .all<EnrollmentRow>()
+  ).results;
+  const base = `/p/${p.slug}/sequences/${s.key}`;
+  const flow: SequenceFlowProps = {
+    action: base,
+    templatesUrl: projectPath(p.slug, 'templates'),
+    trigger: s.trigger_event,
+    exitEvents: parseJson<string[]>(s.exit_events, []),
+    templates: templates.filter((template) => template.stream === 'updates').map((template) => ({
+      key: template.key,
+      name: template.name,
+      variants: template.variant_list,
+    })),
+    steps: steps.map((step) => ({
+      id: step.id,
+      delayMinutes: step.delay_minutes,
+      templateKey: step.template_key,
+      variantFrom: step.variant_from ?? '',
+      sent: perStep.get(step.id) ?? 0,
+    })),
+  };
+  return DetailPage(c, productNav(p, 'sequences'), {
+    title: s.name,
+    back: { href: projectPath(p.slug, 'sequences'), label: 'Back to sequences' },
+    metadata: (
+      <>
+        <code>{s.key}</code>
+        <StatusPill status={s.status} />
+        <span>{s.entry === 'every_time' ? 'Runs every time' : 'Runs once per user'}</span>
+      </>
+    ),
+    updated: <time dateTime={new Date(s.updated_at).toISOString()}>Updated {ago(s.updated_at)}</time>,
+    actions: (
+      <>
+        <DetailJumpLink href="#sequence-settings">Settings</DetailJumpLink>
+        <form method="post" action={`${base}/status`}>
+          <input type="hidden" name="status" defaultValue={s.status === 'active' ? 'paused' : 'active'} />
+          <Button type="submit" variant="outline" size="sm" disabled={s.status === 'paused' && steps.length === 0}>{s.status === 'active' ? 'Pause' : 'Activate'}</Button>
+        </form>
+        <Button type="submit" size="sm" form="seq-form">Save sequence</Button>
+      </>
+    ),
+    sidebarLabel: 'Sequence settings and enrollment',
+    sidebar: (
+      <>
+        <DetailBlock title="Sequence settings" id="sequence-settings" icon={SlidersHorizontal}>
+          <div className="grid gap-3">
+            <Field>
+              <FieldLabel htmlFor="sequence-name">Name</FieldLabel>
+              <Input id="sequence-name" form="seq-form" name="name" defaultValue={s.name} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="sequence-trigger">Starts on event</FieldLabel>
+              <NativeSelect id="sequence-trigger" form="seq-form" name="trigger_event" required defaultValue={s.trigger_event}>
+                {!events.some((event) => event.name === s.trigger_event) && <option value={s.trigger_event}>{s.trigger_event}</option>}
+                {events.map((event) => <option key={event.name} value={event.name}>{event.name}</option>)}
+              </NativeSelect>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="sequence-exits">Stops on events</FieldLabel>
+              <Input id="sequence-exits" form="seq-form" name="exit_events" defaultValue={flow.exitEvents.join(', ')}
+                placeholder="user.upgraded" list="sequence-events" aria-describedby="sequence-exits-hint" />
+              <span id="sequence-exits-hint" className="text-xs text-muted-foreground">Separate declared events with commas.</span>
+              <datalist id="sequence-events">{events.map((event) => <option key={event.name} value={event.name} />)}</datalist>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="sequence-entry">Runs</FieldLabel>
+              <NativeSelect id="sequence-entry" form="seq-form" name="entry" defaultValue={s.entry}>
+                <option value="once">Once per user</option>
+                <option value="every_time">Every time the event happens</option>
+              </NativeSelect>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="sequence-after">After finishing</FieldLabel>
+              <NativeSelect id="sequence-after" form="seq-form" name="after" defaultValue={s.resume_completed ? 'resume' : s.allow_reenroll ? 'reenroll' : 'none'}>
+                <option value="none">Done for good</option>
+                <option value="resume">Get emails added later</option>
+                <option value="reenroll">Can start over on the next event</option>
+              </NativeSelect>
+            </Field>
+          </div>
+        </DetailBlock>
+        <DetailBlock title="Enrollment" icon={Users}>
+          <dl className="divide-y text-sm">
+            <div className="flex flex-wrap items-center gap-2 justify-between py-1.5"><dt>In progress</dt><dd className="font-semibold tabular-nums">{stats.active}</dd></div>
+            <div className="flex flex-wrap items-center gap-2 justify-between py-1.5"><dt>Completed</dt><dd className="font-semibold tabular-nums">{stats.completed}</dd></div>
+            <div className="flex flex-wrap items-center gap-2 justify-between pt-1.5"><dt>Exited</dt><dd className="font-semibold tabular-nums">{stats.exited}</dd></div>
+          </dl>
+        </DetailBlock>
+      </>
+    ),
+    children: (
+      <>
+        <section className="detail-section" aria-labelledby="sequence-flow-title" data-sequence-flow={JSON.stringify(flow)}>
+          <SequenceFlow {...flow} />
+        </section>
+        <section className="detail-section bg-muted/55" aria-labelledby="recent-enrollments-title">
+          <CardTitle id="recent-enrollments-title" icon={History}>Recent enrollments</CardTitle>
+          <EnrollmentsTable rows={recent} trigger={s.trigger_event} />
+        </section>
+      </>
+    ),
+  });
+});
+
+dash.post('/p/:slug/sequences/:key', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const s = await requireSequence(c.env, p.id, c.req.param('key'));
+  const f = await form(c);
+  const arr = (v: unknown) => ([] as unknown[]).concat(v ?? []).map(String);
+  const ids = arr(f.step_id), delays = arr(f.step_delay), tpls = arr(f.step_template), vfs = arr(f.step_variant_from);
+  const after = str(f.after);
+  return act(c, `/p/${p.slug}/sequences/${s.key}`, async () => {
+    await upsertSequence(c.env, p, s.key, {
+      name: str(f.name),
+      trigger_event: str(f.trigger_event).trim(),
+      exit_events: str(f.exit_events).split(',').map((x) => x.trim()).filter(Boolean),
+      entry: str(f.entry) === 'every_time' ? 'every_time' : 'once',
+      allow_reenroll: after === 'reenroll',
+      resume_completed: after === 'resume',
+      steps: tpls.map((t, i) => ({ id: ids[i] || undefined, delay: delays[i] || '0', template: t, variant_from: vfs[i] || null })),
+    });
+  });
+});
+
+dash.post('/p/:slug/sequences/:key/status', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const s = await requireSequence(c.env, p.id, c.req.param('key'));
+  const f = await form(c);
+  const status = str(f.status) === 'active' ? 'active' : 'paused';
+  return act(c, `/p/${p.slug}/sequences/${s.key}`, async () => {
+    await upsertSequence(c.env, p, s.key, { status });
+    return status === 'active' ? 'Sequence is live.' : 'Paused. Nobody gets emails until you activate it again.';
+  });
+});
+
+// =====================================================================
+// Events
+// =====================================================================
+
+dash.get('/p/:slug/events', async (c) => {
+  const p = await requirePageProject(c, c.req.param('slug'));
+  const events = await listEventTypes(c.env, p.id);
+  const rows = await Promise.all(events.map(async (event) => ({ ...event, ...await sequencesUsing(c.env, p.id, event.name) })));
+  return DetailPage(c, productNav(p, 'events'), {
+    title: 'Events',
+    metadata: <><Badge>{events.length} declared</Badge><span>Declare the events {p.name} reports and the events that start or stop sequences.</span></>,
+    actions: <DetailJumpLink href="#declare-event">Declare event</DetailJumpLink>,
+    sidebarLabel: 'Declare an event',
+    sidebar: (
+      <DetailBlock title="Declare event" id="declare-event" icon={Zap}>
+        <form method="post" action={projectPath(p.slug, 'events')} className="space-y-3">
+          <Field>
+            <FieldLabel htmlFor="field-name">Name</FieldLabel>
+            <Input id="field-name" name="name" placeholder="user.signed_up" required pattern={'[a-zA-Z0-9][a-zA-Z0-9._\\-]*'} />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="field-description">When the app sends it</FieldLabel>
+            <Input id="field-description" name="description" placeholder="After the user confirms their email" />
+          </Field>
+          <Button type="submit">Declare</Button>
+          <p className="text-xs leading-relaxed text-muted-foreground mt-2">Name events as thing.past_tense. Saving an existing name updates its description.</p>
+        </form>
+      </DetailBlock>
+    ),
+    children: <EventsTable rows={rows} slug={p.slug} />,
+  });
+});
+
+dash.post('/p/:slug/events', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const f = await form(c);
+  return act(c, `/p/${p.slug}/events`, async () => {
+    await upsertEventType(c.env, p.id, str(f.name).trim(), { description: str(f.description) || null });
+  });
+});
+
+dash.post('/p/:slug/events/:name/delete', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  return act(c, `/p/${p.slug}/events`, async () => {
+    await deleteEventType(c.env, p.id, c.req.param('name'));
+    return 'Event removed';
+  });
+});
+
+// =====================================================================
+// Topics, contacts, logs
+// =====================================================================
+
+dash.get('/p/:slug/topics', async (c) => {
+  const p = await requirePageProject(c, c.req.param('slug'));
+  const topics = await listTopics(c.env, p.id);
+  const action = projectPath(p.slug, 'topics');
+  const topic = topics.find((item) => item.key === c.req.query('edit'));
+  const formTitle = topic ? 'Edit topic' : 'New topic';
+  return DetailPage(c, productNav(p, 'topics'), {
+    title: 'Topics',
+    metadata: <><Badge>{topics.length} {topics.length === 1 ? 'topic' : 'topics'}</Badge><span>People can mute updates by topic on their email preferences page.</span></>,
+    actions: <DetailJumpLink href="#topic-form">{formTitle}</DetailJumpLink>,
+    sidebarLabel: 'Topic settings',
+    sidebar: (
+      <DetailBlock title={formTitle} id="topic-form" icon={Tag}>
+        <form method="post" action={action} className="space-y-3">
+          {topic ? (
+            <><input type="hidden" name="key" value={topic.key} /><code>{topic.key}</code></>
+          ) : (
+            <Field>
+              <FieldLabel htmlFor="field-key">Key</FieldLabel>
+              <Input id="field-key" name="key" placeholder="product-news" required />
+            </Field>
+          )}
+          <Field>
+            <FieldLabel htmlFor="field-name">Name</FieldLabel>
+            <Input id="field-name" name="name" defaultValue={topic?.name} placeholder="Product news" />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="field-description">Description</FieldLabel>
+            <Input id="field-description" name="description" defaultValue={topic?.description ?? ''} />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="field-default">Default subscription</FieldLabel>
+            <NativeSelect id="field-default" name="default_subscribed" defaultValue={topic?.default_subscribed === 0 ? '0' : '1'}>
+              <option value="1">On by default</option>
+              <option value="0">Off by default</option>
+            </NativeSelect>
+          </Field>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit">{topic ? 'Save topic' : 'Add topic'}</Button>
+            {topic && <a className={buttonVariants({ variant: 'outline' })} href={action}>Cancel</a>}
+          </div>
+        </form>
+      </DetailBlock>
+    ),
+    children: <TopicsTable topics={topics} action={action} />,
+  });
+});
+
+dash.post('/p/:slug/topics', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const f = await form(c);
+  return act(c, `/p/${p.slug}/topics`, async () => {
+    await upsertTopic(c.env, p.id, str(f.key).trim(), {
+      name: str(f.name) || undefined,
+      description: str(f.description) || null,
+      default_subscribed: str(f.default_subscribed) !== '0',
+    });
+  });
+});
+
+dash.get('/p/:slug/contacts', async (c) => {
+  const p = await requirePageProject(c, c.req.param('slug'));
+  const q = (c.req.query('q') || '').trim();
+  const rows = (
+    await (q
+      ? c.env.DB.prepare('SELECT * FROM contacts WHERE product_id = ? AND (email LIKE ? OR external_id = ?) ORDER BY updated_at DESC LIMIT 100').bind(p.id, `%${q}%`, q)
+      : c.env.DB.prepare('SELECT * FROM contacts WHERE product_id = ? ORDER BY updated_at DESC LIMIT 100').bind(p.id)
+    ).all<ContactRow>()
+  ).results;
+  const total = await c.env.DB.prepare('SELECT count(*) n FROM contacts WHERE product_id = ?').bind(p.id).first<number>('n') ?? 0;
+  return DetailPage(c, productNav(p, 'contacts'), {
+    title: 'Contacts',
+    metadata: <><Badge>{total} {total === 1 ? 'contact' : 'contacts'}</Badge><span>Mailroom adds contacts from events and email sends.</span></>,
+    actions: <DetailJumpLink href="#search-contacts">Search contacts</DetailJumpLink>,
+    sidebarLabel: 'Filter contacts',
+    sidebar: (
+      <DetailBlock title="Search contacts" id="search-contacts" icon={Search}>
+        <form method="get" action={projectPath(p.slug, 'contacts')} className="space-y-3">
+          <Field>
+            <FieldLabel htmlFor="contact-query">Email or user ID</FieldLabel>
+            <Input id="contact-query" name="q" type="search" defaultValue={q} />
+          </Field>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit">Search</Button>
+            {q && <a className={buttonVariants({ variant: 'outline' })} href={projectPath(p.slug, 'contacts')}>Clear</a>}
+          </div>
+        </form>
+      </DetailBlock>
+    ),
+    children: (
+      <>
+        {(q || total > rows.length) && <p className="text-xs leading-relaxed text-muted-foreground" role="status">Showing {rows.length} {rows.length === 1 ? 'contact' : 'contacts'}.</p>}
+        <ContactsTable rows={rows} slug={p.slug} filtered={!!q} />
+      </>
+    ),
+  });
+});
+
+dash.get('/p/:slug/contacts/:id', async (c) => {
+  const p = await requirePageProject(c, c.req.param('slug'));
+  const timeline = await getContactTimeline(c.env, p.id, c.req.param('id'), 'dashboard');
+  const { contact } = timeline;
+  return DetailPage(c, productNav(p, 'contacts'), {
+    title: contact.email,
+    back: { href: projectPath(p.slug, 'contacts'), label: 'Back to contacts' },
+    actions: (
+      <>
+        <DetailJumpLink href="#preferences">Preferences</DetailJumpLink>
+        <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href={recipientLogs(p.slug, contact.email)}>Email logs</a>
+      </>
+    ),
+    sidebarLabel: 'Contact details and preferences',
+    sidebar: <ContactSidebar slug={p.slug} timeline={timeline} />,
+    children: <ContactActivity slug={p.slug} timeline={timeline} kind={c.req.query('kind')} />,
+  });
+});
+
+dash.post('/p/:slug/contacts/:id/preferences', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const id = c.req.param('id');
+  const { topic_id, version, subscribed } = await form(c);
+  if (typeof topic_id !== 'string' || !topic_id || typeof version !== 'string' || !/^(default|\d+)$/.test(version)
+    || (subscribed !== '1' && subscribed !== '0')) throw new HttpError(400, 'Invalid topic preference.');
+  return act(c, contactPath(p.slug, id), async () => {
+    await updateContactTopic(c.env, p.id, id, topic_id, version, subscribed === '1');
+    return 'Topic preference saved.';
+  });
+});
+
+dash.get('/p/:slug/messages', async (c) => {
+  const p = await requirePageProject(c, c.req.param('slug'));
+  const to = (c.req.query('to') || '').trim().toLowerCase();
+  const status = c.req.query('status') || '';
+  let sql = `SELECT m.*, c.id AS recipient_id, i.id AS inbound_id FROM messages m
+    LEFT JOIN contacts c ON c.product_id = m.product_id AND c.id = COALESCE(m.contact_id,
+      (SELECT id FROM contacts WHERE product_id = m.product_id AND email = m.to_email))
+    LEFT JOIN inbox_replies r ON r.message_id = m.id
+    LEFT JOIN inbound_messages i ON i.id = r.inbound_id AND i.product_id = m.product_id
+    WHERE m.product_id = ?`;
+  const args: unknown[] = [p.id];
+  if (to) (sql += ' AND m.to_email = ?'), args.push(to);
+  if (status) (sql += ' AND m.status = ?'), args.push(status);
+  sql += ' ORDER BY m.created_at DESC LIMIT 200';
+  const rows = (await c.env.DB.prepare(sql).bind(...args).all<any>()).results;
+  return Page(
+    c,
+    `Logs · ${p.name}`,
+    productNav(p, 'messages'),
+    <>
+      <div className="flex flex-wrap items-center gap-2 justify-between">
+        <PageHeading title="Logs">Last 200 emails{to && ` to ${to}`}.</PageHeading>
+        <form className="flex flex-wrap items-center gap-2" method="get">
+          <Input aria-label="Recipient email" name="to" defaultValue={to} placeholder="Recipient email" className="min-w-40 flex-1 sm:w-56" />
+          <NativeSelect aria-label="Delivery status" name="status" defaultValue={status} className="w-36">
+            <option value="">Any status</option>
+            {['queued', 'sent', 'delivered', 'bounced', 'complained', 'failed', 'suppressed', 'delayed'].map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </NativeSelect>
+          <Button type="submit" variant="outline">Filter</Button>
+        </form>
+      </div>
+      <Card className="mt-4">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>When</TableHead>
+              <TableHead>To</TableHead>
+              <TableHead>Template</TableHead>
+              <TableHead>Subject</TableHead>
+              <TableHead>Status</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((m) => (
+              <TableRow key={m.id}>
+                <TableCell className="text-xs leading-relaxed text-muted-foreground" title={new Date(m.created_at).toISOString()}>
+                  {ago(m.created_at)}
+                </TableCell>
+                <TableCell>{m.recipient_id
+                  ? <a className={inlineLink} href={contactPath(p.slug, m.recipient_id)}>{m.to_email}</a>
+                  : m.to_email}</TableCell>
+                <TableCell className="text-xs leading-relaxed">
+                  <Badge>{m.stream}</Badge>{' '}
+                  {m.inbound_id ? <a className={inlineLink} href={messagePath(p.slug, m.inbound_id)}>Open conversation</a>
+                    : <span className="font-mono text-xs">{m.template_key}</span>}
+                  <div className="text-muted-foreground">
+                    {m.locale}
+                    {m.variant && m.variant !== 'default' ? ` · ${m.variant}` : ''}
+                  </div>
+                </TableCell>
+                <TableCell className="min-w-40 whitespace-normal text-sm">{m.subject}</TableCell>
+                <TableCell>
+                  <StatusPill status={m.status} />
+                  {m.error && <div className="mt-1 max-w-64 text-xs whitespace-normal text-muted-foreground wrap-anywhere">{m.error}</div>}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+        {rows.length === 0 && <div className="py-9 text-center text-sm text-muted-foreground">No emails yet.</div>}
+      </Card>
+    </>,
+  );
+});
+
+// =====================================================================
+// Inbox: mail received at the project's own domain
+// =====================================================================
+
+const INBOX_STATUSES: InboxStatus[] = ['inbox', 'archived', 'spam'];
+const inboxStatus = (v: string | undefined): InboxStatus => (INBOX_STATUSES.includes(v as InboxStatus) ? (v as InboxStatus) : 'inbox');
+
+function InboxSetup({ p, domain, connected, review, local }: {
+  p: Product;
+  domain: Awaited<ReturnType<typeof getInboxDomain>>;
+  connected: boolean;
+  review: Awaited<ReturnType<typeof reviewInboxActivation>>;
+  local: string;
+}) {
+  const action = `${projectPath(p.slug, 'inbox')}/${domain ? 'refresh' : 'enable'}`;
+  return (
+    <DetailBlock title={domain ? 'Receiving' : 'Receive email'} id="inbox-setup" icon={InboxIcon}>
+      {!domain ? (
+        <>
+          <p className="text-xs leading-relaxed">
+            Receive mail at addresses you create on <strong>@{p.domain}</strong>. Mailroom turns on Cloudflare Email Routing for the
+            domain; mail to an address you haven't created bounces.
+          </p>
+        </>
+      ) : (
+        <div className="space-y-2 text-xs leading-relaxed">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusPill status={inboxReady(domain) ? 'active' : domain.last_error ? 'error' : 'pending'} />
+            <span>Email Routing: {domain.routing_status ?? 'unknown'}</span>
+          </div>
+          <div>Catch-all to Mailroom: {domain.catch_all_ok ? 'yes' : 'no'}</div>
+          {domain.last_error && <Alert className="border-destructive/20 bg-destructive/6 text-destructive">{domain.last_error}</Alert>}
+          <div className="text-muted-foreground">Checked {ago(domain.last_checked_at)}</div>
+        </div>
+      )}
+      {!connected ? (
+        <a className={buttonVariants({ variant: 'outline' })} href={`${cloudflareSettingsPath(p)}#cloudflare`}>Set up Cloudflare</a>
+      ) : review ? (
+        <form method="post" action={action} className="space-y-3">
+          {review.records.length > 0 && <>
+            <Alert>Replacing these MX records moves incoming mail for the whole domain to Cloudflare.</Alert>
+            <ul className="text-xs leading-relaxed">
+              {review.records.map((record) => <li key={record.id}>{record.priority} {record.content}</li>)}
+            </ul>
+          </>}
+          {review.replacesAddressRule && <Alert>The existing Cloudflare rule for {local}@{p.domain} will deliver to Mailroom instead of its current destination.</Alert>}
+          <input type="hidden" name="local_part" value={local} />
+          <input type="hidden" name="mx_confirmation" value={review.confirmation} />
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" size="sm" className="h-auto min-h-7 whitespace-normal">{review.records.length ? 'Replace MX records and turn on Inbox' : 'Switch this address to Mailroom'}</Button>
+            <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href={projectPath(p.slug, 'inbox')}>Cancel</a>
+          </div>
+        </form>
+      ) : <form method="post" action={action} className="space-y-3">
+        {!domain && (
+          <>
+            <Field>
+              <FieldLabel htmlFor="first-mailbox">First address</FieldLabel>
+              <div className="flex items-center gap-2">
+                <Input id="first-mailbox" name="local_part" defaultValue="hello" required />
+                <span className="text-xs leading-relaxed text-muted-foreground whitespace-nowrap">@{p.domain}</span>
+              </div>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="first-mailbox-name">Name (optional)</FieldLabel>
+              <Input id="first-mailbox-name" name="display_name" placeholder={`${p.name} team`} />
+            </Field>
+          </>
+        )}
+        <Button type="submit" variant={domain ? 'outline' : 'default'} size="sm" className="h-auto min-h-7 max-w-full whitespace-normal">{domain ? (inboxReady(domain) ? 'Check again' : 'Retry setup') : `Turn on inbox for ${p.domain}`}</Button>
+      </form>}
+    </DetailBlock>
+  );
+}
+
+function MailboxesBlock({ p, mailboxes, counts }: {
+  p: Product;
+  mailboxes: Awaited<ReturnType<typeof listMailboxes>>;
+  counts: Awaited<ReturnType<typeof inboxCounts>>['mailboxes'];
+}) {
+  const base = `${projectPath(p.slug, 'inbox')}/mailboxes`;
+  return (
+    <DetailBlock title="Addresses" id="mailboxes" icon={AtSign}>
+      {mailboxes.length ? (
+        <ul className="divide-y rounded-md border">
+          {mailboxes.map((m) => {
+            const total = counts.find((x) => x.mailbox === m.local_part)?.total ?? 0;
+            return (
+              <li key={m.local_part} className="flex items-center gap-2 px-3 py-2">
+                <a href={inboxPath(p.slug, { mailbox: m.local_part })} className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-foreground">{m.local_part}@{p.domain}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{m.display_name ? `${m.display_name} · ` : ''}{total} {total === 1 ? 'message' : 'messages'}</span>
+                </a>
+                <form method="post" action={`${base}/${encodeURIComponent(m.local_part)}/delete`} data-confirm={`Stop receiving mail at ${m.local_part}@${p.domain}? Mail it already got stays here.`}>
+                  <Button type="submit" variant="outline" size="sm">Remove</Button>
+                </form>
+              </li>
+            );
+          })}
+        </ul>
+      ) : <p className="text-xs leading-relaxed text-muted-foreground">No addresses yet, so all mail to @{p.domain} bounces.</p>}
+      <form method="post" action={base} className="space-y-3">
+        <Field>
+          <FieldLabel htmlFor="new-mailbox">New address</FieldLabel>
+          <div className="flex items-center gap-2">
+            <Input id="new-mailbox" name="local_part" placeholder="support" required />
+            <span className="text-xs leading-relaxed text-muted-foreground whitespace-nowrap">@{p.domain}</span>
+          </div>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="new-mailbox-name">Name (optional)</FieldLabel>
+          <Input id="new-mailbox-name" name="display_name" placeholder="Support" />
+        </Field>
+        <Button type="submit" size="sm">Add address</Button>
+      </form>
+    </DetailBlock>
+  );
+}
+
+dash.get('/p/:slug/inbox', async (c) => {
+  // The open Inbox page asks this once a minute and redraws only when the answer changes.
+  if (c.req.query('stamp') === '1') {
+    const product = await requireProduct(c.env, c.req.param('slug'));
+    return c.json({ stamp: await inboxStamp(c.env, product.id) });
+  }
+  const p = await requirePageProject(c, c.req.param('slug'));
+  const status = inboxStatus(c.req.query('status'));
+  const mailbox = (c.req.query('mailbox') || '').trim().toLowerCase() || undefined;
+  const q = (c.req.query('q') || '').trim() || undefined;
+  const [domain, mailboxes, counts, rows, connection, stamp] = await Promise.all([
+    getInboxDomain(c.env, p.id),
+    listMailboxes(c.env, p.id),
+    inboxCounts(c.env, p.id),
+    listInbox(c.env, p.id, { status, mailbox, q }),
+    cloudflareStatus(c.env, p),
+    inboxStamp(c.env, p.id),
+  ]);
+  const local = c.req.query('setup_address') || mailboxes[0]?.local_part || '';
+  let review = null;
+  if (c.req.query('review_mx') === '1') {
+    try {
+      review = await reviewInboxActivation(c.env, p, local);
+    } catch (error) {
+      return go(c, projectPath(p.slug, 'inbox'), { err: cloudflareError(error) });
+    }
+  }
+  const empty = q || mailbox ? 'No messages match.' : status === 'inbox'
+    ? (!domain ? 'Turn on the inbox to start receiving mail.'
+      : mailboxes.length ? `Nothing yet. Send a test email to ${mailboxes[0].local_part}@${p.domain}.` : 'Add an address to start receiving mail.')
+    : `Nothing in ${status}.`;
+  return DetailPage(c, productNav(p, 'inbox'), {
+    title: 'Inbox',
+    metadata: (
+      <>
+        {counts.inbox.unread > 0 ? <Badge variant="brand">{counts.inbox.unread} unread</Badge> : <Badge>{counts.inbox.total} in inbox</Badge>}
+        <span>Mail to the addresses you created at {p.domain}.</span>
+      </>
+    ),
+    actions: domain ? (
+      <div className="flex flex-wrap items-center gap-2">
+        <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href={inboxPath(p.slug) + '/delivery'}>
+          <SlidersHorizontal /> {c.get('productId') ? 'Notifications' : 'Notifications & forwarding'}
+        </a>
+        <DetailJumpLink href="#mailboxes">Addresses</DetailJumpLink>
+      </div>
+    ) : <DetailJumpLink href="#inbox-setup">Turn on</DetailJumpLink>,
+    sidebarLabel: 'Inbox settings and filters',
+    sidebar: (
+      <>
+        {domain && <MailboxesBlock p={p} mailboxes={mailboxes} counts={counts.mailboxes} />}
+        <InboxSetup p={p} domain={domain} connected={connection?.status === 'connected'} review={review} local={local} />
+        <DetailBlock title="Filter" icon={Search}>
+          <form method="get" action={projectPath(p.slug, 'inbox')} className="space-y-3">
+            {status !== 'inbox' && <input type="hidden" name="status" value={status} />}
+            <Field>
+              <FieldLabel htmlFor="inbox-q">From or subject</FieldLabel>
+              <Input id="inbox-q" name="q" type="search" defaultValue={q} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="inbox-mailbox">Address</FieldLabel>
+              <NativeSelect id="inbox-mailbox" name="mailbox" defaultValue={mailbox ?? ''}>
+                <option value="">All addresses</option>
+                {[...new Set([...mailboxes.map((m) => m.local_part), ...counts.mailboxes.map((m) => m.mailbox)])].map((local) => (
+                  <option key={local} value={local}>{local}@{p.domain}</option>
+                ))}
+              </NativeSelect>
+            </Field>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="submit">Filter</Button>
+              {(q || mailbox) && <a className={buttonVariants({ variant: 'outline' })} href={inboxPath(p.slug, { status: status === 'inbox' ? undefined : status })}>Clear</a>}
+            </div>
+          </form>
+        </DetailBlock>
+      </>
+    ),
+    children: (
+      <div className="space-y-3" data-inbox-live={`${projectPath(p.slug, 'inbox')}?stamp=1`} data-stamp={stamp}>
+        <InboxTabs slug={p.slug} status={status} mailbox={mailbox} counts={counts} />
+        <InboxTable rows={rows} slug={p.slug} empty={empty} />
+      </div>
+    ),
+  });
+});
+
+dash.get('/p/:slug/inbox/delivery', async (c) => {
+  const p = await requirePageProject(c, c.req.param('slug'));
+  const admin = !c.get('productId');
+  const [domain, boxes, rules] = await Promise.all([
+    getInboxDomain(c.env, p.id), listMailboxes(c.env, p.id), admin ? listForwards(c.env, p.id) : [],
+  ]);
+  if (!domain) return go(c, inboxPath(p.slug), { err: 'Turn on the inbox first.' });
+  const push = <BrowserAlerts slug={p.slug} publicKey={pushPublicKey(c.env)} />;
+  return DetailPage(c, productNav(p, 'inbox'), {
+    title: admin ? 'Notifications & forwarding' : 'Notifications',
+    back: { href: inboxPath(p.slug), label: 'Inbox' },
+    metadata: <span>{p.domain}</span>,
+    children: admin ? <ForwardingSettings product={p} rules={rules} mailboxes={boxes} ready={inboxReady(domain)} /> : push,
+    sidebar: admin ? push : undefined,
+    sidebarLabel: 'Browser notifications',
+  });
+});
+
+for (const remove of [false, true]) {
+  dash.post('/p/:slug/inbox/forwarding' + (remove ? '/remove' : ''), bodyLimit({ maxSize: 8192 }), async (c) => {
+    if (c.get('productId')) return c.text('Administrator access required', 403);
+    if (c.req.header('origin') !== new URL(c.req.url).origin) return c.text('Bad origin', 403);
+    const p = await requireProduct(c.env, c.req.param('slug')!);
+    const f = await form(c);
+    const back = inboxPath(p.slug) + '/delivery';
+    try {
+      if (remove) await removeForward(c.env, p.id, str(f.mailbox), str(f.destination));
+      else await addForward(c.env, p, str(f.mailbox), str(f.destination));
+      return go(c, back, { ok: remove ? 'Forwarding address removed.' : 'Forwarding address added.' });
+    } catch (error) {
+      return go(c, back, { err: error instanceof HttpError ? error.message : 'Could not change forwarding.' });
+    }
+  });
+}
+
+dash.post('/p/:slug/inbox/push', bodyLimit({ maxSize: 8192 }), async (c) => {
+  if (c.req.header('origin') !== new URL(c.req.url).origin) return c.json({ error: 'Bad origin' }, 403);
+  if (c.req.header('content-type')?.split(';')[0].trim() !== 'application/json') {
+    return c.json({ error: 'Expected JSON' }, 415);
+  }
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  try {
+    const body = await c.req.json().catch(() => null);
+    return c.json({ enabled: await changePush(c.env, p.id, c.get('pushSession'), body) });
+  } catch (error) {
+    if (error instanceof HttpError) return c.json({ error: error.message }, error.status as 400 | 409 | 503);
+    return c.json({ error: 'Could not change notifications.' }, 500);
+  }
+});
+
+dash.post('/p/:slug/inbox/enable', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const f = await form(c);
+  const back = projectPath(p.slug, 'inbox');
+  let local = '';
+  try {
+    local = str(f.local_part).trim().toLowerCase();
+    const existing = await listMailboxes(c.env, p.id);
+    const box = existing.find((m) => m.local_part === local) ?? await addMailbox(c.env, p, { local_part: local, display_name: str(f.display_name) });
+    local = box.local_part;
+    const d = await enableInbox(c.env, p, local, str(f.mx_confirmation));
+    const address = `${box.local_part}@${p.domain}`;
+    return go(c, back, { ok: inboxReady(d) ? `Receiving mail at ${address}`
+      : `Turned on with ${address}. Cloudflare reports "${d.routing_status}"; check again in a minute.` });
+  } catch (error) {
+    if (error instanceof HttpError && error.code === 'cf_inbox_review') {
+      return go(c, `${back}?review_mx=1&setup_address=${encodeURIComponent(local)}`, { err: error.message });
+    }
+    return go(c, back, { err: cloudflareError(error) });
+  }
+});
+
+dash.post('/p/:slug/inbox/mailboxes', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const f = await form(c);
+  return act(c, projectPath(p.slug, 'inbox'), async () => {
+    const box = await addMailbox(c.env, p, { local_part: str(f.local_part), display_name: str(f.display_name) });
+    return `Added ${box.local_part}@${p.domain}`;
+  });
+});
+
+dash.post('/p/:slug/inbox/mailboxes/:local/delete', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  return act(c, projectPath(p.slug, 'inbox'), async () => {
+    await removeMailbox(c.env, p.id, c.req.param('local'));
+    return `Removed ${c.req.param('local')}@${p.domain}. New mail to it bounces.`;
+  });
+});
+
+dash.post('/p/:slug/inbox/refresh', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const back = projectPath(p.slug, 'inbox');
+  try {
+    const existing = await getInboxDomain(c.env, p.id);
+    const f = await form(c);
+    const addresses = inboxReady(existing) && !f.mx_confirmation ? [] : await listMailboxes(c.env, p.id);
+    const local = addresses.find((m) => m.local_part === str(f.local_part))?.local_part ?? addresses[0]?.local_part ?? '';
+    const d = inboxReady(existing) && !f.mx_confirmation ? await refreshInbox(c.env, p) : await enableInbox(c.env, p, local, str(f.mx_confirmation));
+    return go(c, back, { ok: inboxReady(d) ? 'Inbox is receiving mail' : `Cloudflare reports "${d.routing_status ?? 'unknown'}"` });
+  } catch (error) {
+    if (error instanceof HttpError && error.code === 'cf_inbox_review') return go(c, `${back}?review_mx=1`, { err: error.message });
+    return go(c, back, { err: cloudflareError(error) });
+  }
+});
+
+dash.get('/p/:slug/inbox/:id', async (c) => {
+  const p = await requirePageProject(c, c.req.param('slug'));
+  const m = await requireInboundMessage(c.env, p.id, c.req.param('id'));
+  const images = c.req.query('images') === '1';
+  const [email, thread, contact, replies] = await Promise.all([
+    parseStored(c.env, m),
+    threadOf(c.env, m),
+    m.contact_id ? c.env.DB.prepare('SELECT * FROM contacts WHERE id = ? AND product_id = ?').bind(m.contact_id, p.id).first<ContactRow>() : null,
+    threadReplies(c.env, m),
+    markRead(c.env, m),
+  ]);
+  const [target, forward] = await Promise.all([
+    prepareReply(c.env, p, m, email, c.get('sessionHash')),
+    prepareForward(c.env, p, m, email, c.get('sessionHash')),
+  ]);
+  const conversation = [
+    ...thread.map((incoming) => ({ time: incoming.received_at, incoming })),
+    ...replies.map((reply) => ({ time: reply.created_at, reply })),
+  ].sort((a, b) => a.time - b.time);
+  const attachments = listedAttachments(email);
+  const self = messagePath(p.slug, m.id);
+  const back = inboxPath(p.slug, { status: m.status === 'inbox' ? undefined : m.status });
+  const move = (status: InboxStatus, label: string, Icon: typeof Archive) => (
+    <form method="post" action={`${self}/status`} className="inline">
+      <input type="hidden" name="status" value={status} />
+      <Button type="submit" variant="outline" size="sm"><Icon /> {label}</Button>
+    </form>
+  );
+  const cc = (email.cc ?? []).flatMap((a) => ('address' in a && a.address ? [a.address] : []));
+  return DetailPage(c, productNav(p, 'inbox'), {
+    title: m.subject || '(no subject)',
+    back: { href: back, label: 'Inbox' },
+    actions: (
+      <div className="flex flex-wrap gap-2">
+        {'token' in target && <a className={buttonVariants({ size: 'sm' })} href="#reply">Reply</a>}
+        {forward && <a className={buttonVariants({ size: 'sm', variant: 'outline' })} href="#forward">Forward</a>}
+        {m.status !== 'inbox' && move('inbox', 'Move to inbox', InboxIcon)}
+        {m.status === 'inbox' && move('archived', 'Archive', Archive)}
+        {m.status !== 'spam' && move('spam', 'Spam', ShieldAlert)}
+      </div>
+    ),
+    metadata: (
+      <>
+        <span><strong>{m.from_name || m.from_email}</strong>{m.from_name && <span className="text-muted-foreground"> &lt;{m.from_email}&gt;</span>}</span>
+        <span className="text-muted-foreground">to {m.to_address}{cc.length > 0 && `, cc ${cc.join(', ')}`}</span>
+      </>
+    ),
+    updated: <span title={new Date(m.received_at).toISOString()}>{new Date(m.received_at).toUTCString()}</span>,
+    sidebarLabel: 'Message details',
+    sidebar: (
+      <>
+        <DetailBlock title="Sender" icon={Users}>
+          {contact ? (
+            <div className="text-xs leading-relaxed space-y-1">
+              <div>A {p.name} contact{contact.external_id && <> · user <code>{contact.external_id}</code></>}</div>
+              <a className={inlineLink} href={`${projectPath(p.slug, 'contacts')}/${encodeURIComponent(contact.id)}`}>Open contact</a>
+              {' · '}
+              <a className={inlineLink} href={`${projectPath(p.slug, 'messages')}?to=${encodeURIComponent(m.from_email)}`}>Emails sent to them</a>
+            </div>
+          ) : <p className="text-xs leading-relaxed text-muted-foreground">Not a {p.name} contact.</p>}
+          <AuthChecks m={m} />
+        </DetailBlock>
+        {attachments.length > 0 && (
+          <DetailBlock title="Attachments" icon={Paperclip}>
+            <ul className="space-y-1.5 text-xs leading-relaxed">
+              {attachments.map((a, i) => (
+                <li key={i}>
+                  <a className={inlineLink} href={`${self}/attachments/${i}`} download={a.filename || `attachment-${i + 1}`}>{a.filename || `attachment-${i + 1}`}</a>
+                  <span className="text-muted-foreground"> · {formatBytes(typeof a.content === 'string' ? Math.floor((a.content.length * 3) / 4) : a.content.byteLength)}</span>
+                </li>
+              ))}
+            </ul>
+          </DetailBlock>
+        )}
+      </>
+    ),
+    children: (
+      <>
+        <DetailBlock title="Message" icon={Mail}>
+          {!images && hasRemoteImages(email) && (
+            <p className="text-xs leading-relaxed text-muted-foreground">Remote images are blocked so the sender can't tell you opened this. <a className={inlineLink} href={`${self}?images=1`}>Show images</a></p>
+          )}
+          <iframe
+            title="Message body"
+            data-mail-frame
+            sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+            referrerPolicy="no-referrer"
+            srcDoc={mailDocument(email, images)}
+            className="block min-h-64 w-full rounded-md border bg-white"
+          />
+        </DetailBlock>
+        {conversation.length > 1 && (
+          <DetailBlock title={`Conversation (${conversation.length})`} icon={MessagesSquare}>
+            <ol className="divide-y">
+              {conversation.map((entry) => {
+                if ('reply' in entry) return <ReplyEntry key={entry.reply.id} reply={entry.reply} />;
+                const incoming = entry.incoming;
+                return (
+                  <li key={incoming.id} className="space-y-1 py-4">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <Mail aria-hidden="true" className="size-4 text-muted-foreground" />
+                      {incoming.id === m.id ? <strong>{incoming.from_email}</strong> : (
+                        <a className={inlineLink} href={messagePath(p.slug, incoming.id)}>{incoming.from_email}</a>
+                      )}
+                      <time title={new Date(entry.time).toUTCString()} className="ml-auto text-muted-foreground">{ago(entry.time)}</time>
+                    </div>
+                    <p className="text-sm leading-relaxed text-muted-foreground">{incoming.snippet}</p>
+                  </li>
+                );
+              })}
+            </ol>
+          </DetailBlock>
+        )}
+        <ReplyComposer action={`${self}/reply`} target={target} region={c.env.AWS_REGION} sender={m.from_email} />
+        {forward && <ForwardComposer action={`${self}/forward`} target={forward} />}
+      </>
+    ),
+  });
+});
+
+dash.post('/p/:slug/inbox/:id/forward', bodyLimit({ maxSize: 64 * 1024 }), async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const m = await requireInboundMessage(c.env, p.id, c.req.param('id'));
+  const back = messagePath(p.slug, m.id);
+  try {
+    await sendInboxForward(c.env, p, m, c.get('sessionHash'), await form(c));
+    return go(c, back, { ok: 'Forward accepted by Amazon SES.' });
+  } catch (error) {
+    return go(c, back, { err: error instanceof HttpError ? error.message : 'Could not confirm the forward. Check delivery logs before retrying.' });
+  }
+});
+
+dash.post('/p/:slug/inbox/:id/reply', bodyLimit({ maxSize: 256 * 1024 }), async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const m = await requireInboundMessage(c.env, p.id, c.req.param('id'));
+  const fields = await form(c);
+  const back = messagePath(p.slug, m.id);
+  try {
+    await sendInboxReply(c.env, p, m, c.get('sessionHash'), str(fields.reply_token), str(fields.body));
+    return go(c, back, { ok: 'Reply accepted by Amazon SES.' });
+  } catch (error) {
+    return go(c, back, { err: error instanceof HttpError ? error.message : 'Could not confirm the reply. Check the conversation before retrying.' });
+  }
+});
+
+dash.post('/p/:slug/inbox/:id/status', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const m = await requireInboundMessage(c.env, p.id, c.req.param('id'));
+  const status = inboxStatus(str((await form(c)).status));
+  await setInboxStatus(c.env, m, status);
+  // Archiving or flagging spam is done with the message: go back to where it was.
+  return status === 'inbox'
+    ? go(c, messagePath(p.slug, m.id), { ok: 'Moved to inbox' })
+    : go(c, inboxPath(p.slug, { status: m.status === 'inbox' ? undefined : m.status }), { ok: status === 'spam' ? 'Marked as spam' : 'Archived' });
+});
+
+dash.get('/p/:slug/inbox/:id/attachments/:n', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const m = await requireInboundMessage(c.env, p.id, c.req.param('id'));
+  const a = listedAttachments(await parseStored(c.env, m))[Number(c.req.param('n'))];
+  if (!a) throw new HttpError(404, 'Attachment not found', 'not_found');
+  const bytes = typeof a.content === 'string' ? Uint8Array.from(atob(a.content), (ch) => ch.charCodeAt(0)) : new Uint8Array(a.content);
+  const name = (a.filename || 'attachment').replace(/["\\\r\n]/g, '_');
+  // Always a download, never rendered: a received HTML or SVG file must not run on this origin.
+  return c.body(bytes, 200, {
+    'Content-Type': 'application/octet-stream',
+    'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+    'X-Content-Type-Options': 'nosniff',
+  });
+});

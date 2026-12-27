@@ -1,0 +1,140 @@
+@import '@fontsource-variable/schibsted-grotesk';
+@import '@fontsource-variable/geist-mono';
+@import 'tailwindcss' source('..');
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+
+:root {
+  color-scheme: light;
+  --radius: 0.75rem;
+  --background: #fff;
+  --foreground: #171717;
+  --card: var(--background);
+  --popover: var(--background);
+  --primary: #171717;
+  --primary-foreground: #fafafa;
+  --secondary: #f5f5f5;
+  --muted: #f5f5f5;
+  --muted-foreground: #666;
+  --accent: #ededed;
+  --destructive: #b42335;
+  --border: #e5e5e5;
+  --input: #dcdcdc;
+  --ring: #a3a3a3;
+  --sidebar: #fafafa;
+  --chart-1: #262626;
+  --chart-2: #bfbfbf;
+  --success: #147047;
+  --success-soft: #ecf8f1;
+  --warning: #8e5410;
+  --warning-soft: #fff5e5;
+}
+
+@theme inline {
+  --font-sans: 'Schibsted Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  body { @apply bg-sidebar font-sans text-sm leading-relaxed text-foreground antialiased; }
+  button:not(:disabled) { cursor: pointer; }
+  ::selection { background: var(--border); }
+}
+
+@layer components {
+  .page-body { overflow-wrap: anywhere; }
+  .page-body > h1, .page-body .page-heading {
+    @apply text-2xl leading-tight font-semibold tracking-tight sm:text-3xl;
+  }
+  .page-body h2 { @apply text-base font-semibold leading-snug tracking-tight; }
+  .page-body h3 { @apply text-sm font-semibold; }
+  .page-body a:not([class]), .page-body pre a { @apply font-medium underline underline-offset-4; }
+  .page-body .muted { @apply text-muted-foreground; }
+  .page-body .small { @apply text-xs leading-relaxed; }
+  .page-body :is(code, pre) { @apply font-mono text-xs; }
+  .page-body code { @apply rounded-md bg-muted px-1 py-0.5; }
+  .page-body pre { @apply overflow-auto rounded-lg bg-muted px-3 py-2.5 leading-relaxed; }
+  .page-body .kv { @apply grid grid-cols-[minmax(5rem,9rem)_1fr] gap-x-3 gap-y-1.5; }
+  .page-body .kv dt { @apply text-muted-foreground; }
+  .page-body details summary { @apply cursor-pointer font-medium text-muted-foreground hover:text-foreground; }
+  .page-body .preview-frame { @apply h-[36rem] w-full rounded-lg border bg-white; }
+  .public-page { @apply mx-auto min-h-dvh max-w-3xl px-4 py-9 sm:px-7; }
+
+  .detail-page { @apply flex min-h-full flex-col; }
+  .dashboard-surface { container: detail / inline-size; }
+  .detail-layout {
+    @apply flex flex-1 flex-col;
+    --detail-padding: clamp(1rem, 3vw, 2rem);
+    container: detail / inline-size;
+  }
+  .detail-metadata {
+    @apply flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b py-3 text-sm text-muted-foreground;
+    padding-inline: var(--detail-padding);
+  }
+  .detail-notice { padding: 1rem var(--detail-padding) 0; }
+  .detail-panes { @apply flex flex-1 flex-col; }
+  .detail-columns { @apply flex-1; }
+  .detail-primary { container: detail-primary / inline-size; min-width: 0; padding: 1rem var(--detail-padding); }
+  .detail-stack { @apply space-y-3; }
+  .detail-primary:has(> .detail-section) { padding: 0; }
+  .detail-primary > .detail-section { margin-block: 0; padding: 1rem var(--detail-padding); }
+  .detail-primary > .detail-section + .detail-section { @apply border-t; }
+  .detail-form-grid { @apply grid gap-3; }
+  .detail-sidebar { @apply h-full min-w-0 bg-muted/55; }
+  .detail-sidebar :is(.preview-frame, .preview-text) { @apply h-[clamp(17rem,40vh,28rem)] w-full; }
+  .detail-sidebar .preview-text { @apply whitespace-pre-wrap; }
+  .sequence-node { @apply grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2 sm:gap-x-4; }
+
+  @container detail-primary (width >= 32rem) {
+    .detail-form-grid { @apply grid-cols-2; }
+  }
+
+}
+
+@layer utilities {
+  .detail-sidebar > [data-slot="card"] { @apply rounded-none border-0 bg-transparent; }
+  .detail-sidebar > [data-slot="card"] + [data-slot="card"] { @apply border-t; }
+}
+
+@container detail (width < 52rem) {
+  .detail-columns {
+    display: grid !important;
+    align-content: start;
+  }
+  .detail-columns [data-slot="resizable-handle"] { display: none; }
+  .detail-sidebar { border-top-width: 1px; }
+}
+
+@container detail (width >= 52rem) {
+  .detail-sidebar-jump { display: none; }
+}

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 288 64">
+  <title>Mailroom</title>
+  <path transform="translate(5)" d="M8 48V18Q8 14 12 17L29 31Q32 33.5 35 31L52 17Q56 14 56 18V48M20 48H44" fill="none" stroke="#171717" stroke-width="4.4" stroke-linecap="round"/>
+  <g transform="translate(82 16)" fill="none" stroke="#171717" stroke-width="3.6">
+    <path d="M2 32V2h1l13 21.8L29 2h1v30M58 8v24M68 8v24M78-1v33M88 8v24m0-13.5c0-5.4 2.5-9 8.7-9H98M158 8v24m0-13.5C158 7 174 6.1 174 17.4V32m0-13.5C174 7 190 6.1 190 17.4V32"/>
+    <ellipse cx="48" cy="20" rx="10" ry="10.45"/>
+    <ellipse cx="111" cy="20" rx="10" ry="10.45"/>
+    <ellipse cx="138" cy="20" rx="10" ry="10.45"/>
+    <circle cx="68" cy="1" r="2.5" fill="#171717" stroke="none"/>
+  </g>
+</svg>

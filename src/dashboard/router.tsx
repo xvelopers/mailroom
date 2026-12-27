@@ -1,0 +1,116 @@
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import {
+  createRootRouteWithContext, createRoute, createRouter, Outlet, useRouter, useRouterState,
+  type ParsedLocation, type RouterHistory,
+} from '@tanstack/react-router';
+import type { DashboardPage } from './page-data';
+import { DashboardContent, DashboardShell, type ShellProps } from './shell';
+import { Button } from './ui/button';
+
+type DashboardRouterContext = {
+  initialShell: ShellProps;
+  loadPage: (href: string, signal: AbortSignal) => Promise<DashboardPage>;
+  /** `refresh` reloads the current page's data in place (no navigation, scroll kept). */
+  mountPage?: (content: HTMLDivElement, refresh: () => Promise<void>) => () => void;
+  updateTitle?: (title: string) => void;
+  getLinkDestination?: (event: MouseEvent<HTMLDivElement>) => string | undefined;
+  preferences?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
+};
+
+const rootRoute = createRootRouteWithContext<DashboardRouterContext>()({ component: DashboardLayout });
+const pageOptions = {
+  validateSearch: (search: Record<string, unknown>) => search,
+  loaderDeps: ({ search }: { search: Record<string, unknown> }) => search,
+  shouldReload: ({ cause }: { cause: string }) => cause === 'enter',
+  loader: ({ location, context, abortController }: {
+    location: ParsedLocation;
+    context: DashboardRouterContext;
+    abortController: AbortController;
+  }) => context.loadPage(location.href, abortController.signal),
+  pendingComponent: () => null,
+  errorComponent: DashboardRouteError,
+};
+const overview = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/',
+  ...pageOptions,
+  component: function OverviewRoute() {
+    return <DashboardRouteContent page={overview.useLoaderData()} />;
+  },
+});
+const project = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/p/$',
+  ...pageOptions,
+  component: function ProjectRoute() {
+    return <DashboardRouteContent page={project.useLoaderData()} />;
+  },
+});
+const routeTree = rootRoute.addChildren([overview, project]);
+
+function DashboardRouteContent({ page }: { page: DashboardPage }) {
+  const { mountPage } = rootRoute.useRouteContext();
+  const router = useRouter();
+  const content = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (content.current) return mountPage?.(content.current, () => router.invalidate());
+  }, [mountPage, page, router]);
+
+  return <DashboardContent ref={content} detail={page.shell.detail} html={page.html} />;
+}
+
+function DashboardLayout() {
+  const router = useRouter();
+  const { initialShell, preferences, getLinkDestination, updateTitle } = rootRoute.useRouteContext();
+  const page = useRouterState({ select: (state) => state.matches.at(-1)?.loaderData as DashboardPage | undefined });
+  const loading = useRouterState({ select: (state) => state.isLoading });
+  const [previousShell, setPreviousShell] = useState(initialShell);
+
+  useEffect(() => {
+    if (!page) return;
+    setPreviousShell(page.shell);
+    updateTitle?.(page.title);
+  }, [page, updateTitle]);
+
+  return (
+    <DashboardShell
+      {...(page?.shell ?? previousShell)}
+      loading={loading}
+      preferences={preferences}
+      onLinkClick={(event) => {
+        const href = getLinkDestination?.(event);
+        if (!href) return;
+        event.preventDefault();
+        void router.navigate({ href });
+      }}
+    >
+      <Outlet />
+    </DashboardShell>
+  );
+}
+
+function DashboardRouteError() {
+  const router = useRouter();
+  return (
+    <div role="alert" className="mx-auto max-w-[86rem] px-4 py-8 sm:px-8 lg:px-9">
+      <h1 className="text-xl font-semibold">Couldn’t load this page</h1>
+      <p className="mt-1 mb-4 text-muted-foreground">Try opening the page again.</p>
+      <Button onClick={() => void router.invalidate()}>Try again</Button>
+    </div>
+  );
+}
+
+export function createDashboardRouter(context: DashboardRouterContext, history?: RouterHistory) {
+  return createRouter({
+    routeTree,
+    context,
+    history,
+    defaultPreload: false,
+    defaultPendingMs: 0,
+    defaultPendingMinMs: 0,
+    defaultGcTime: 0,
+    defaultStaleReloadMode: 'blocking',
+    scrollToTopSelectors: ['#main'],
+  });
+}
