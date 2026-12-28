@@ -357,7 +357,8 @@ export function registerPlatform(dash: Hono<DashEnv>) {
             <Badge>{configured.audience ? new URL(configured.audience.url).hostname : 'Setup required'}</Badge>
             <p className="text-sm text-muted-foreground">Add an <code>audience</code> object for this project in the <code>MAILROOM_INTEGRATIONS</code> Worker secret. Set <code>url</code> to the HTTPS endpoint and <code>token</code> to a dedicated bearer token of at least 32 characters.</p>
             <p className="text-sm text-muted-foreground">The endpoint handles two POST actions, <code>list</code> for subscribers and <code>check</code> for current consent.</p>
-            <a className="text-sm underline underline-offset-4" href={projectPath(p.slug, 'campaigns')}>Go to campaigns</a>
+            <a className="text-sm underline underline-offset-4" href={projectPath(p.slug, 'docs/campaign-audiences')}>Read the audience setup guide</a>
+            <a className="block text-sm underline underline-offset-4" href={projectPath(p.slug, 'campaigns')}>Go to campaigns</a>
             <a className="block text-sm underline underline-offset-4" href="/api-docs" target="_blank" rel="noopener">Explore the campaign API</a>
           </DetailBlock>
           <DetailBlock title="Embed on your site">

@@ -50,7 +50,7 @@ function getLinkDestination(event: MouseEvent<HTMLDivElement>) {
   if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self')) return;
   const destination = new URL(link.href);
   if (destination.origin !== location.origin) return;
-  if (destination.pathname !== '/' && (!destination.pathname.startsWith('/p/') || destination.pathname.endsWith('/dns.txt'))) return;
+  if (destination.pathname !== '/' && !destination.pathname.startsWith('/docs/') && (!destination.pathname.startsWith('/p/') || destination.pathname.endsWith('/dns.txt'))) return;
   if (destination.pathname === location.pathname && destination.search === location.search) {
     // Let fragment links open the reply/forward disclosures. Re-clicking an active mail
     // link must not fall through to a native document load (which also discards drafts).

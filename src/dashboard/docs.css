@@ -1,0 +1,60 @@
+@layer components {
+  .docs-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(2rem, 4vw, 5rem);
+    padding: 1.5rem var(--page-gutter) 3rem;
+  }
+  .docs-outline { display: none; }
+  .docs-mobile { @apply mb-5 border-b pb-4 text-sm; }
+  .docs-mobile nav { margin-top: 0.75rem; }
+  @container detail (width >= 55rem) {
+    .docs-layout:has(.docs-outline) { grid-template-columns: minmax(0, 1fr) clamp(13rem, 20%, 18rem); }
+    .docs-mobile { display: none; }
+    .docs-outline {
+      display: block;
+      position: sticky;
+      top: 1.5rem;
+      align-self: start;
+      max-height: calc(100dvh - 7rem);
+      overflow-y: auto;
+    }
+  }
+  .docs-layout .docs-outline h2 { @apply text-[13px] font-medium tracking-normal; }
+  .docs-toc a {
+    @apply block border-l py-1.5 pr-2 text-[13px] leading-5 text-muted-foreground hover:text-foreground;
+  }
+  .docs-toc a[aria-current] { @apply border-foreground font-medium text-foreground; }
+  .docs-article {
+    font-size: 0.9375rem;
+    line-height: 1.75;
+    color: color-mix(in srgb, var(--foreground) 88%, var(--background));
+  }
+  .docs-article > :first-child { margin-top: 0; }
+  .docs-article > p:first-child { @apply text-base leading-7 text-muted-foreground; }
+  .docs-article :is(p, ol, ul, blockquote, .docs-code, .docs-table, pre) { margin-top: 1rem; }
+  .docs-article :is(p, ul, ol) { max-width: 90ch; }
+  .docs-layout .docs-article h2 { @apply mt-9 mb-3 text-xl font-semibold tracking-tight text-foreground; }
+  .docs-layout .docs-article h3 { @apply mt-7 mb-2 text-base font-semibold text-foreground; }
+  .docs-article :is(h2,h3,h4) { scroll-margin-top: 5rem; }
+  @media (width >= 48rem) {
+    .docs-article :is(h2,h3,h4) { scroll-margin-top: 1.5rem; }
+  }
+  .docs-article strong { @apply font-semibold text-foreground; }
+  .docs-article a { @apply break-words decoration-muted-foreground/60 hover:decoration-foreground; }
+  .docs-article ul { list-style: disc; }
+  .docs-article ol { list-style: decimal; }
+  .docs-article :is(ul,ol) { padding-left: 1.4rem; }
+  .docs-article li { margin-top: .5rem; padding-left: .2rem; }
+  .docs-article blockquote { @apply border-l-2 border-foreground/40 pl-4 text-muted-foreground; }
+  .docs-article .docs-code { @apply overflow-hidden rounded-md border bg-muted; }
+  .docs-code > div { @apply flex items-center justify-between border-b px-3 py-1 text-xs text-muted-foreground; }
+  .docs-code > div > span { @apply font-mono; }
+  .docs-code button { @apply cursor-pointer rounded-md px-2 py-1 font-medium hover:bg-background hover:text-foreground; }
+  .docs-article .docs-code pre { @apply m-0 rounded-none px-4 py-3 leading-6; }
+  .docs-article pre code { @apply bg-transparent p-0 text-[13px]; }
+  .docs-table { overflow-x: auto; }
+  .docs-article table { @apply w-full border-collapse text-left text-sm; }
+  .docs-article tr > :is(th,td) { @apply border-b px-3 py-3 align-top; min-width: 7rem; }
+  .docs-article th { @apply border-t bg-muted font-medium text-foreground; }
+}

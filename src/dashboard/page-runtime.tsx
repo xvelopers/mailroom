@@ -239,6 +239,26 @@ function mountSheetFields(element: HTMLDivElement, source: HTMLTemplateElement) 
   const controller = new AbortController();
   const { signal } = controller;
   const roots: Root[] = [];
+  const article = element.querySelector<HTMLElement>('.docs-article');
+  if (article) {
+    const main = element.closest('main')!;
+    const headings = [...article.querySelectorAll<HTMLElement>('[id]:is(h2,h3,h4)')].reverse();
+    const links = element.querySelectorAll<HTMLAnchorElement>('.docs-toc a');
+    let active: string | undefined;
+    function highlight() {
+      const top = Math.max(56, main.getBoundingClientRect().top) + 32;
+      const id = (headings.find(h => h.getBoundingClientRect().top <= top) ?? headings.at(-1))?.id;
+      if (id === active) return;
+      active = id;
+      for (const link of links) {
+        if (link.hash === '#' + id) link.setAttribute('aria-current', 'location');
+        else link.removeAttribute('aria-current');
+      }
+    }
+    main.addEventListener('scroll', highlight, { passive: true, signal });
+    window.addEventListener('scroll', highlight, { passive: true, signal });
+    highlight();
+  }
   bindPageEditors(element, signal);
   mountSelects(element, roots, signal);
   const start = element.querySelector<HTMLElement>('[data-flow-start]');

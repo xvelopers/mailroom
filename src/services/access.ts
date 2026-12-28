@@ -43,6 +43,7 @@ export async function authorizeTeam(c: C) {
   const path = c.req.path;
   if ((path === '/' || path === root) && c.req.method === 'GET') return c.redirect(root + '/' + sections[role][0]);
   const [section, sub] = path.slice(root.length + 1).split('/');
+  if (path.startsWith(root + '/') && section === 'docs' && c.req.method === 'GET') return;
   const denied =
     !path.startsWith(root + '/') ||
     !sections[role].includes(section) ||

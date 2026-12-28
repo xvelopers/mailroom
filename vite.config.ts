@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { dashboardDocs } from './scripts/build-docs';
 import { defineConfig } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  plugins: [tailwindcss(), {
+  plugins: [tailwindcss(), dashboardDocs(), {
     name: 'local-api-docs',
     buildStart() {
       const resolve = createRequire(import.meta.url).resolve;

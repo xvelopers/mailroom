@@ -1,7 +1,7 @@
 import { useEffect, useState, type MouseEventHandler, type ReactNode, type Ref } from 'react';
 import { cn } from 'cn';
 import {
-  ArrowUpRight, BookOpen, Boxes, Check, ChevronRight, ChevronsUpDown, CircleDot,
+  BookOpen, Boxes, Check, ChevronRight, ChevronsUpDown, CircleDot,
   FileText, Globe2, Inbox, LayoutDashboard, ListChecks, ListFilter, LogOut,
   Menu, Moon, PanelLeft, Pencil, Plus, Server, Settings, Users, Workflow, Megaphone, ListFilterPlus, ChartNoAxesCombined, MessagesSquare, Plug, UserRoundCog,
 } from 'lucide-react';
@@ -12,6 +12,8 @@ import {
   DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 import { Sheet, SheetContent, SheetTitle } from './ui/sheet';
+import { docs, docsPath } from './docs-catalog';
+import { DocsNav } from './docs-nav';
 import { QuickJump } from './quick-jump';
 
 export type Workspace = { slug: string; name: string; domain: string; logoUrl?: string | null };
@@ -29,6 +31,7 @@ export type ShellProps = {
   workspaces: Workspace[];
   workspace?: Workspace;
   section: string;
+  guide?: string;
   detail?: boolean;
   detailHeader?: { title: string; flowId?: string; back?: { href: string; label: string }; actionsHtml?: string };
 };
@@ -91,7 +94,7 @@ export function WorkspaceAvatar({ workspace, compact = false }: { workspace?: Wo
   );
 }
 
-function WorkspaceSwitcher({ workspace, workspaces, section, restricted }: ShellProps) {
+function WorkspaceSwitcher({ workspace, workspaces, section, restricted, guide }: ShellProps) {
   const name = workspace?.name ?? 'All projects';
   if (restricted) return <span className="truncate font-medium">{name}</span>;
   return (
@@ -113,7 +116,7 @@ function WorkspaceSwitcher({ workspace, workspaces, section, restricted }: Shell
           {workspaces.map((item) => (
             <DropdownMenuItem
               key={item.slug}
-              render={<a href={projectPath(item.slug, workspace ? section : 'overview')} />}
+              render={<a href={guide ? docsPath(item.slug) + guide : projectPath(item.slug, workspace ? section : 'overview')} />}
               nativeButton={false}
               className="gap-2 px-2 py-2"
             >
@@ -145,7 +148,7 @@ const available = (role: ShellProps['role'], key: string, restricted?: boolean) 
   return role === 'editor' && ['templates','sequences','topics','events'].includes(key);
 };
 
-function Sidebar({ workspace, workspaces, section, email, rail, restricted, role, dark, onDarkChange }: ShellProps & {
+function Sidebar({ workspace, workspaces, section, guide, email, rail, restricted, role, dark, onDarkChange }: ShellProps & {
   rail: boolean;
   dark: boolean;
   onDarkChange: (dark: boolean) => void;
@@ -168,6 +171,7 @@ function Sidebar({ workspace, workspaces, section, email, rail, restricted, role
   );
   return (
     <>
+      {guide ? <DocsNav guide={guide} slug={workspace?.slug} row={row} /> : (
       <nav aria-label="Main navigation" className={cn('flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pt-4 pb-2', rail ? 'px-2' : 'px-2.5')}>
         {group('Workspace', workspace ? ['overview', 'inbox', 'chat', 'contacts', 'reports', 'messages'] : ['overview'])}
         {workspace ? (
@@ -189,11 +193,11 @@ function Sidebar({ workspace, workspaces, section, email, rail, restricted, role
         )}
         <div className="mt-auto">
           {!restricted && link(globalPages[2], globalPages[2].href)}
-          <a href="/llms.txt" target="_blank" rel="noreferrer" aria-label="Integration guide" title="Integration guide" className={row}>
-            <BookOpen className="size-4" />{!rail && <>Integration guide <ArrowUpRight className="ml-auto size-3.5 text-muted-foreground" /></>}
+          <a href={docsPath(workspace?.slug) + 'start'} aria-label="Documentation" title="Documentation and integration guide" className={row}>
+            <BookOpen className="size-4" />{!rail && 'Documentation'}
           </a>
         </div>
-      </nav>
+      </nav>)}
       <div className={cn('shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))]', rail ? 'px-2' : 'px-2.5')}>
         <div className="border-t pt-3">
           <DropdownMenu>
@@ -243,7 +247,10 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
   onLinkClick?: MouseEventHandler<HTMLDivElement>;
   preferences?: DashboardPreferences;
 }) {
-  const [rail, setRail] = useState(false);
+  const [workspaceRail, setRail] = useState(false);
+  const [docsHidden, setDocsHidden] = useState(false);
+  const guide = docs.find(item => item.id === props.guide);
+  const rail = guide ? docsHidden : workspaceRail;
   const [menu, setMenu] = useState(false);
   const [dark, setDark] = useState(false);
   useEffect(() => {
@@ -260,18 +267,26 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
   const flowId = detailHeader?.flowId;
   useEffect(() => {
     setMenu(false);
-  }, [loading, section, workspace?.slug]);
+  }, [loading, section, workspace?.slug, guide]);
   function toggleRail() {
+    if (guide) return setDocsHidden(!docsHidden);
     preferences?.setRail(!rail);
     setRail(!rail);
   }
-  const crumb = [...links, ...globalPages].find(item => item.section === section)?.label;
+  const crumb = guide?.label ?? [...links, ...globalPages].find(item => item.section === section)?.label;
   const pages = workspace
     ? [...links.filter(item => available(props.role,item.section,props.restricted)).map(item => ({ label: item.label, href: projectPath(workspace.slug, item.section) })),
        ...(props.restricted ? [] : [{ label: 'All projects', href: '/' }, ...globalPages.slice(1)])]
     : globalPages;
+  const destinations = [...pages, ...docs.map(doc => ({
+    label: 'Docs · ' + doc.label, href: docsPath(workspace?.slug) + doc.id,
+  }))];
   return (
-    <div className={cn('flex min-h-dvh flex-col bg-background md:h-dvh md:overflow-hidden', flowId && 'h-dvh overflow-hidden')} onClick={onLinkClick}>
+    <div className={cn('flex min-h-dvh flex-col bg-background md:h-dvh md:overflow-hidden', flowId && 'h-dvh overflow-hidden')}
+      onClick={event => {
+        if (menu && (event.target as { closest?: (selector: string) => unknown }).closest?.('a[href]')) setMenu(false);
+        onLinkClick?.(event);
+      }}>
       <a href="#main" className="sr-only z-50 focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:rounded-lg focus:bg-background focus:p-2">Skip to content</a>
       <Sheet open={menu} onOpenChange={setMenu}>
         <SheetContent side="left" className="max-h-dvh w-72 gap-0 bg-sidebar p-0">
@@ -295,6 +310,9 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
             <WorkspaceSwitcher {...props} />
             <span className="mr-1 text-muted-foreground/60" aria-hidden="true">/</span>
           </div>
+          {guide && <a className="hidden shrink-0 items-center gap-2 text-muted-foreground hover:text-foreground sm:flex" href={docsPath(workspace?.slug) + 'start'}>
+            Documentation <ChevronRight className="size-3.5" />
+          </a>}
           {detailHeader?.back && (
             <>
               <a href={detailHeader.back.href} aria-label={detailHeader.back.label} className="shrink-0 text-muted-foreground hover:text-foreground">{crumb}</a>
@@ -317,11 +335,11 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
             </label>
           ) : detailHeader
             ? <span aria-current="page" className="min-w-0 truncate font-medium" title={detailHeader.title}>{detailHeader.title}</span>
-            : <span aria-current="page" className="shrink-0 font-medium">{crumb}</span>}
+            : <span aria-current="page" className="min-w-0 truncate font-medium">{crumb}</span>}
         </nav>
         {!detailHeader && <>
-          <QuickJump workspaces={props.workspaces} workspace={workspace} pages={pages} />
-          {!props.restricted && section !== 'new' && (
+          <QuickJump workspaces={props.workspaces} workspace={workspace} pages={destinations} />
+          {!guide && !props.restricted && section !== 'new' && (
             <a href="/?view=new" aria-label="New project" className={buttonVariants({className: 'h-8 w-8 rounded-md sm:w-auto'})}>
               <Plus className="size-4" /><span className="hidden sm:inline">New project</span>
             </a>
@@ -341,7 +359,7 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
         </div>
       </header>
       <div className="flex min-h-0 min-w-0 flex-1">
-        <aside className={cn('hidden min-h-0 shrink-0 flex-col border-r bg-sidebar transition-[width] motion-reduce:transition-none md:flex', rail ? 'w-[3.75rem]' : 'w-[13.5rem]')}>
+        <aside className={cn('hidden min-h-0 shrink-0 flex-col border-r bg-sidebar transition-[width] motion-reduce:transition-none md:flex', guide ? (docsHidden ? 'md:hidden' : 'w-60') : rail ? 'w-[3.75rem]' : 'w-[13.5rem]')}>
           <Sidebar {...props} rail={rail} dark={dark} onDarkChange={onDarkChange} />
         </aside>
         <div className="dashboard-surface flex min-h-0 min-w-0 flex-1 flex-col md:overflow-hidden">

@@ -142,6 +142,13 @@ function InboxSkeleton({ record }: { record?: boolean }) {
 }
 
 function PagePanels({ section, record }: SkeletonProps) {
+  if (section === 'docs') return (
+    <div className="space-y-4 px-(--page-gutter) py-7">
+      <Skeleton className="h-4 w-4/5" /><Skeleton className="mt-8 h-5 w-56" />
+      <Skeleton className="h-4 w-3/4" /><Skeleton className="h-4 w-1/2" />
+      <Skeleton className="h-32 w-full" />
+    </div>
+  );
   if (section === 'overview') return <Overview />;
   if (section === 'new') return <Fields expanded className="border-b" />;
   if (section === 'settings') {

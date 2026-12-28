@@ -45,6 +45,8 @@ import {
   upsertTemplate,
   createTopic,
 } from '../services/templates';
+import { GuidePage } from './docs';
+import { docs, docsPath, type DocsEntry } from './docs-catalog';
 import { dashboardDocument, Flash } from './layout';
 import { ResourceSheet } from './resource-sheet';
 import { DetailBlock, DetailJumpLink, DetailLayout, type DetailLayoutProps } from './detail-layout';
@@ -185,7 +187,8 @@ async function requirePageProject(c: C, slug: string) {
   return project;
 }
 
-async function Page(c: C, title: string, nav: ReturnType<typeof productNav> | { section: string } | undefined, body: ReactNode, { detail, detailHeader, products, mail }: {
+async function Page(c: C, title: string, nav: ReturnType<typeof productNav> | { section: string } | undefined, body: ReactNode, { detail, detailHeader, products, mail, guide }: {
+  guide?: string;
   detail?: boolean;
   detailHeader?: ShellProps['detailHeader'];
   products?: DashboardProduct[];
@@ -204,6 +207,7 @@ async function Page(c: C, title: string, nav: ReturnType<typeof productNav> | { 
       role: c.get('role'),
       restricted: Boolean(c.get('productId')),
       section: nav?.section ?? 'overview',
+      guide,
       workspace,
       workspaces,
       detail,
@@ -224,6 +228,23 @@ async function Page(c: C, title: string, nav: ReturnType<typeof productNav> | { 
   const url = new URL(c.req.url);
   return c.html(await dashboardDocument(page, url.pathname + url.search));
 }
+
+async function documentation(c: C) {
+  const slug = c.req.param('slug');
+  const workspace = slug ? await requirePageProject(c, slug) : undefined;
+  const id = c.req.param('guide');
+  if (!id) return c.redirect(docsPath(slug) + 'start');
+  const index = docs.findIndex(doc => doc.id === id);
+  if (index < 0) throw new HttpError(404, 'Guide not found.');
+  const url = new URL('/assets/guides/' + docs[index].id + '.json', c.req.url);
+  const asset = await c.env.ASSETS.fetch(url);
+  if (!asset.ok) throw new HttpError(503, 'Guide unavailable. Rebuild the dashboard assets.');
+  const entry = await asset.json<DocsEntry>();
+  return Page(c, docs[index].label + ' · Documentation', workspace ? productNav(workspace, 'docs') : { section: 'docs' },
+    <GuidePage entry={entry} index={index} slug={slug} />, { guide: id });
+}
+dash.get('/docs/:guide?', documentation);
+dash.get('/p/:slug/docs/:guide?', documentation);
 
 function DetailPage(c: C, nav: ReturnType<typeof productNav>, { title, back, metadata, updated, jump, actions, ...layout }: Omit<DetailLayoutProps, 'notice'> & {
   title: string;

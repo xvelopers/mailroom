@@ -40,6 +40,14 @@ const overview = createRoute({
     return <DashboardRouteContent page={overview.useLoaderData()} />;
   },
 });
+const documentation = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/docs/$guide',
+  ...pageOptions,
+  component: function DocumentationRoute() {
+    return <DashboardRouteContent page={documentation.useLoaderData()} />;
+  },
+});
 const project = createRoute({
   getParentRoute: () => rootRoute,
   path: '/p/$',
@@ -59,12 +67,13 @@ const inbox = createRoute({
     return <DashboardRouteContent page={inbox.useLoaderData()} />;
   },
 });
-const routeTree = rootRoute.addChildren([overview, inbox, project]);
+const routeTree = rootRoute.addChildren([overview, inbox, project, documentation]);
 
 function DashboardRouteLoading() {
   const { pathname, search } = useLocation();
   const [, , , section, record] = pathname.split('/');
   const view = typeof search.view === 'string' ? search.view : 'overview';
+  if (pathname.startsWith('/docs/') || section === 'docs') return <DashboardSkeleton section="docs" />;
   if (section === 'inbox' && (record === 'delivery' || view === 'setup' || search.review_mx)) {
     return <DashboardSkeleton section="settings" />;
   }

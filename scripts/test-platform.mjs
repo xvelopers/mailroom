@@ -124,6 +124,22 @@ try {
   };
   const post = (route, fields) => req(route, new URLSearchParams(fields));
   const base = '/p/example';
+  env.ASSETS = { fetch: async url => {
+    assert.equal(url.pathname, '/assets/guides/start.json');
+    return Response.json({ title: 'Integration guide', headings: [{ id: 'connect', text: 'Connect', level: 2 }],
+      html: '<h2 id="connect">Connect</h2>' });
+  } };
+  const doc = await req('/docs/start');
+  assert.equal(doc.status, 200);
+  assert.match(await doc.text(), /aria-label="Documentation"/);
+  const projectDoc = await req(base + '/docs/start', undefined, 'full', { Accept: 'application/vnd.mailroom.dashboard+json' });
+  assert.equal(projectDoc.status, 200);
+  const { shell, html } = await projectDoc.json();
+  assert.equal(shell.guide, 'start');
+  assert.equal(shell.workspace.slug, 'example');
+  assert.match(html, /href="\/p\/example\/docs\/platform"/);
+  assert.match(html, /href="#connect"/);
+  assert.equal((await req('/docs/not-a-guide')).status, 404);
   assert.equal((await post(base + '/team', { email: 'agent@example.test', role: 'support' })).status, 302);
   assert.deepEqual(await teamAccess(env, 'agent@example.test', 'example'), { productId: 'p', role: 'support' });
   assert.equal(await teamAccess(env, 'agent@example.test', 'another'), null);
@@ -134,6 +150,11 @@ try {
       req: { path: route, method, query: () => undefined },
       text: (_, code) => code,
     });
+  for (const role of ['support', 'viewer', 'editor']) {
+    assert.equal(await access(role, 'GET', base + '/docs/start'), undefined);
+    assert.equal(await access(role, 'GET', '/p/other/docs/start'), 403);
+    assert.equal(await access(role, 'POST', base + '/docs/start'), 403);
+  }
   assert.equal(await access('support', 'POST', base + '/inbox/abc/reply'), undefined);
   assert.equal(await access('support', 'POST', base + '/keys'), 403);
   assert.equal(await access('support', 'GET', base + '/inbox/delivery'), 403);
