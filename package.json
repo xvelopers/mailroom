@@ -24,7 +24,7 @@
     "deploy": "node scripts/deploy.mjs"
   },
   "dependencies": {
-    "@base-ui/react": "^1.9.0",
+    "@base-ui/react": "^1.10.0",
     "@block65/webcrypto-web-push": "^2.0.0",
     "@dagrejs/dagre": "^3.1.5",
     "@fontsource-variable/geist-mono": "^5.3.1",
