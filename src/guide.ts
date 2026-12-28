@@ -15,7 +15,7 @@ Base URL: ${baseUrl}/v1 · Header: \`Authorization: Bearer <MAILROOM_API_KEY>\` 
 
 ## How to integrate an app, step by step
 1. **Find every email the app sends today** (search the code for the mail provider, "send", "email", templates/copy files, cron jobs) or plans to send. For each: who gets it, when, which languages, which versions, where its copy lives, sender and reply-to, any unsubscribe handling.
-2. **Sort them into the two doors** (below): auth → \`/v1/send\`; everything else → events and sequences.
+2. **Sort them into the two doors** (below): auth → \`/v1/send\`; automations → events and sequences, one-time announcements → campaigns.
 3. **Design the events**: the moments that start or stop emails, and the user attributes the emails need (name, plan, state…). Declare them (\`declare_event\`). Prefer few, meaningful events.
 4. **Create topics and templates** in Mailroom from the app's existing copy, every language it supports, same look as today. Choose conditions or separate variants for different versions (below). Check each with \`preview_template\`.
 5. **Create the sequences** (timing, entry, exit events, \`resume_completed\` if new emails should reach people who finished).
@@ -29,7 +29,7 @@ For both sends and events, provide an \`Idempotency-Key\` header (MCP argument \
 | Kind | What | How the app sends |
 |---|---|---|
 | **auth** | Sign-in links, codes, password resets, email verification and security alerts. These skip unsubscribe preferences. Hard bounces still block delivery. | \`POST /v1/send\` |
-| **updates** | Everything else: onboarding, tips, milestones, alerts, announcements. Each belongs to a topic people can mute. | \`POST /v1/events\` → sequences |
+| **updates** | Onboarding, tips and announcements. Recipients can opt out. | \`POST /v1/events\` for flows or \`POST /v1/campaigns\` for drafts |
 
 ### 1. Auth emails: \`POST /v1/send\`
 \`\`\`json
@@ -37,7 +37,7 @@ For both sends and events, provide an \`Idempotency-Key\` header (MCP argument \
 \`\`\`
 Await it. Response \`{ id, status: "sent" | "suppressed" | "failed", reason? }\`; on "failed", tell the user and let them retry. Only auth templates are accepted. \`data\` is used for this email and not stored.
 
-### 2. Everything else: events
+### 2. Automated updates from events
 \`\`\`json
 POST /v1/events
 { "event": "user.signed_up",
@@ -82,6 +82,11 @@ async function verifyLoginLink(url: URL, secret: string) {
 \`\`\`
 - Links work until they expire and anyone holding the email can use them, so keep \`days\` short for sensitive pages, or make them single-use by storing used signatures until \`e\`. Rotating the secret invalidates every link already sent.
 - Mail scanners open links before people do. If signing in has side effects beyond a session, show a "Continue" button that POSTs instead of acting on the GET.
+
+### 3. One-time campaigns
+
+Use a full project key to create a draft via \`POST /v1/campaigns\` or \`create_campaign\`. Set name, template (updates key) and audience. Choose contacts, connected_app, direct or csv. Direct and CSV lists require permission and \`consent: true\`. Add an Idempotency-Key for safe retries.
+Inspect \`get_campaign\` and \`list_campaign_recipients\`. Only schedule live delivery with explicit approval of the content, audience and timing. Use \`schedule_campaign\` or \`POST /v1/campaigns/:id/schedule\` with \`confirm: true\`. See /api-docs and /openapi.json on this server.
 
 ## Content lives in Mailroom
 **Templates** \`PUT /v1/templates/:key\`
@@ -141,7 +146,7 @@ In local dev, don't call Mailroom (it sends real email): log the email instead, 
 
 ## Don't
 - Send events for unconfirmed, placeholder or test addresses (except a test user with your own email).
-- Use \`/v1/send\` for updates, or loop over users sending emails. Use events and sequences.
+- Use \`/v1/send\` for updates, or loop over users sending emails. Use campaigns for broadcasts and events for flows.
 - Put promotions in auth templates.
 - Build unsubscribe headers or endpoints, or store email copy or send history in the app.
 - Block user actions on Mailroom calls (except awaiting auth sends).

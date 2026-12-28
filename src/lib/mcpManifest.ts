@@ -1,4 +1,4 @@
-export const MCP_VERSION = '0.3.0';
+export const MCP_VERSION = '0.4.0';
 
 // Keep published metadata identical to the running server without baking in a deployment.
 export function mcpManifest(appUrl: string) {
@@ -7,7 +7,7 @@ export function mcpManifest(appUrl: string) {
     $schema: 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json',
     name: hostname.split('.').reverse().join('.') + '/mailroom',
     title: 'Mailroom',
-    description: 'Manage email templates, events, sequences and delivery history for your Mailroom projects.',
+    description: 'Manage Mailroom campaigns, templates, events, flows and delivery history.',
     version: MCP_VERSION,
     websiteUrl: origin + '/llms.txt',
     remotes: [{

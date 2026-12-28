@@ -28,9 +28,15 @@ In a checkout, set `MAILROOM_URL` to the origin, `MAILROOM_PRODUCT` to the expec
 | Create and preview localized emails | `put_template`, `preview_template` |
 | Configure automation | `declare_event`, `put_sequence`, `put_topic` |
 | Diagnose a recipient issue | `get_contact_timeline`, `get_contact`, `list_messages` |
+| Find segments and campaigns | `list_segments`, `list_campaigns` |
+| Draft a campaign | `create_campaign` |
+| Review results and recipients | `get_campaign`, `list_campaign_recipients` |
+| Schedule or stop delivery | `schedule_campaign`, `cancel_campaign` |
 | Trigger real mail | `send_event`, `send_auth_email` |
 
-Use a unique `idempotency_key` for each event or send. Keep that value and the other arguments identical when retrying within 24 hours. See [retry behavior](api.md#retry-a-send-or-event). Admin-only tools are hidden from project keys. Use an admin key only for administration and specify the target product slug for project calls.
+Use a full project key to create a [campaign](campaign-api.md) and a read or full key to review it. Check recipients and exclusions before asking for approval to schedule. Only call `schedule_campaign` with `confirm: true` after approval. Include `scheduled_at` in Unix milliseconds for a future send. Omitting it authorizes the next available tick.
+
+Use a unique `idempotency_key` for each draft, event or send. Keep that value and the other arguments identical when retrying within 24 hours. See [retry behavior](api.md#retry-a-send-or-event). Admin-only tools are hidden from project keys. Use an admin key only for administration and specify the target product slug for project calls.
 
 ## Publish a self-hosted server
 

@@ -293,8 +293,10 @@ export function registerPlatform(dash: Hono<DashEnv>) {
       c.env.DB.prepare('SELECT key,name FROM topics WHERE product_id=? ORDER BY name')
         .bind(p.id)
         .all<{ key: string; name: string }>(),
-      c.env.DB.prepare('SELECT * FROM outbound_hooks WHERE product_id=? ORDER BY created_at DESC LIMIT 25')
-        .bind(p.id)
+      c.env.DB.prepare(`SELECT id,message_id,status,result,attempts,due_at,created_at FROM outbound_hooks WHERE product_id=?
+        UNION ALL SELECT id,campaign_id,'campaign.'||status,result,attempts,due_at,created_at FROM campaign_hooks
+          WHERE product_id=? ORDER BY created_at DESC LIMIT 25`)
+        .bind(p.id, p.id)
         .all<{
           id: string;
           message_id: string;
@@ -356,6 +358,7 @@ export function registerPlatform(dash: Hono<DashEnv>) {
             <p className="text-sm text-muted-foreground">Add an <code>audience</code> object for this project in the <code>MAILROOM_INTEGRATIONS</code> Worker secret. Set <code>url</code> to the HTTPS endpoint and <code>token</code> to a dedicated bearer token of at least 32 characters.</p>
             <p className="text-sm text-muted-foreground">The endpoint handles two POST actions, <code>list</code> for subscribers and <code>check</code> for current consent.</p>
             <a className="text-sm underline underline-offset-4" href={projectPath(p.slug, 'campaigns')}>Go to campaigns</a>
+            <a className="block text-sm underline underline-offset-4" href="/api-docs" target="_blank" rel="noopener">Explore the campaign API</a>
           </DetailBlock>
           <DetailBlock title="Embed on your site">
             {(['signup', 'chat'] as const).map(kind => {
@@ -412,7 +415,7 @@ export function registerPlatform(dash: Hono<DashEnv>) {
             <DetailBlock title="Events">
               <div className="flex flex-wrap items-center gap-2">
                 <Checkbox id="webhook" name="webhook" defaultChecked={!!opts?.webhook && !!configured.url} disabled={!configured.url} />
-                <FieldLabel htmlFor="webhook" help="Send signed status updates to your app without recipient addresses or email content. Set an HTTPS URL and a signing secret of at least 32 characters for this project in MAILROOM_INTEGRATIONS.">
+                <FieldLabel htmlFor="webhook" help="Send signed message status and campaign progress, completion and cancellation events to your app without recipient addresses or email content. Set an HTTPS URL and a signing secret of at least 32 characters for this project in MAILROOM_INTEGRATIONS.">
                   Send signed delivery webhooks
                 </FieldLabel>
                 <Badge>{configured.url ? new URL(configured.url).hostname : 'Setup required'}</Badge>
@@ -545,11 +548,10 @@ export function registerPlatform(dash: Hono<DashEnv>) {
   });
   dash.post('/p/:slug/integrations/retry', async (c) => {
     const p = await requireProduct(c.env, c.req.param('slug'));
-    await c.env.DB.prepare(
-      "UPDATE outbound_hooks SET attempts=0,due_at=?,result=NULL WHERE product_id=? AND id=? AND attempts>=6 AND result IS NOT 'delivered'",
-    )
-      .bind(now(), p.id, str((await form(c)).id))
-      .run();
+    const hook = str((await form(c)).id);
+    await c.env.DB.batch(['outbound_hooks', 'campaign_hooks'].map(table =>
+      c.env.DB.prepare(`UPDATE ${table} SET attempts=0,due_at=?,result=NULL WHERE product_id=? AND id=? AND attempts>=6 AND result IS NOT 'delivered'`)
+        .bind(now(), p.id, hook)));
     return go(c, '/p/' + p.slug + '/integrations', { ok: 'Webhook queued for retry' });
   });
 

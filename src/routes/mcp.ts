@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { HttpError } from '../lib/util';
+import { draftFields, draftRequired, pageField, scheduleFields, viewField } from '../lib/campaignSpec';
 import { MCP_VERSION } from '../lib/mcpManifest';
 import type { Env } from '../env';
 import { guide } from '../guide';
@@ -191,6 +192,41 @@ const TOOLS: Tool[] = [
     call: (a) => ({ method: 'GET', path: `/messages?${new URLSearchParams(Object.entries({ to: a.to, limit: a.limit }).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]))}` }),
   },
 
+  {
+    name: 'list_segments', description: 'List saved Mailroom audience segment IDs and names.',
+    input: {}, call: () => ({ method: 'GET', path: '/segments' }),
+  },
+  {
+    name: 'list_campaigns', description: 'List campaign summaries, 25 per page starting at zero.',
+    input: { page: pageField }, call: a => ({ method: 'GET', path: '/campaigns?page=' + enc(a.page ?? 0) }),
+  },
+  {
+    name: 'create_campaign', description: 'Create a draft from an updates template. This does not schedule or send. Review the recipients before requesting delivery.',
+    input: { ...draftFields, idempotency_key: { ...IDEMPOTENCY.idempotency_key, description: 'Unique draft request ID. Reuse for identical retries within 24 hours.' } },
+    required: draftRequired,
+    call: a => ({ method: 'POST', path: '/campaigns', body: without(a, 'idempotency_key') }),
+  },
+  {
+    name: 'get_campaign', description: 'Review campaign status, exclusions and per-variant results.',
+    input: { id: str('Campaign ID') }, required: ['id'],
+    call: a => ({ method: 'GET', path: '/campaigns/' + enc(a.id) }),
+  },
+  {
+    name: 'list_campaign_recipients', description: 'Review recipient addresses and delivery states for a campaign. Contains personal data.',
+    input: { id: str('Campaign ID'), page: pageField, view: viewField }, required: ['id'],
+    call: a => ({ method: 'GET', path: '/campaigns/' + enc(a.id) + '/recipients?page=' + enc(a.page ?? 0) + '&view=' + enc(a.view ?? 'all') }),
+  },
+  {
+    name: 'schedule_campaign', description: 'Queue live email delivery for a reviewed campaign. Only call with explicit user approval of the audience, content and timing.',
+    input: { id: str('Campaign ID'), ...scheduleFields }, required: ['id','confirm'],
+    call: a => ({ method: 'POST', path: '/campaigns/' + enc(a.id) + '/schedule', body: without(a, 'id') }),
+  },
+  {
+    name: 'cancel_campaign', description: 'Cancel a campaign and stop pending deliveries. In-flight sends may finish.',
+    input: { id: str('Campaign ID') }, required: ['id'],
+    call: a => ({ method: 'POST', path: '/campaigns/' + enc(a.id) + '/cancel', body: {} }),
+  },
+
   // Admin key only
   { name: 'list_products', description: 'Admin key only: every product.', input: {}, call: () => ({ method: 'GET', path: '/products' }) },
   {
@@ -218,7 +254,7 @@ function toolList(admin: boolean, scope: Vars['scope']) {
     description: t.description,
     annotations: {
       readOnlyHint: readOnly(t.name),
-      destructiveHint: !readOnly(t.name) && !['create_product', 'send_event', 'send_auth_email'].includes(t.name),
+      destructiveHint: !readOnly(t.name) && !['create_product', 'create_campaign', 'send_event', 'send_auth_email'].includes(t.name),
       idempotentHint: readOnly(t.name),
       openWorldHint: !readOnly(t.name),
     },
@@ -248,7 +284,7 @@ async function callTool(c: McpContext, name: string, args: Args) {
     }
     if (!Object.hasOwn(tool.input, key)) return toolError('Unknown argument: ' + key);
     const schema = tool.input[key] as { type: string; enum?: string[] };
-    const valid = schema.type === 'array' ? Array.isArray(value) : schema.type === 'object' ? isObject(value) : typeof value === schema.type;
+    const valid = schema.type === 'array' ? Array.isArray(value) : schema.type === 'object' ? isObject(value) : schema.type === 'integer' ? Number.isSafeInteger(value) : typeof value === schema.type;
     if (!valid || (schema.enum && !schema.enum.includes(value))) return toolError('Invalid argument: ' + key);
     if (['id', 'key', 'name', 'locale', 'variant'].includes(key) && (value === '.' || value === '..')) return toolError('Invalid path parameter');
   }

@@ -46,15 +46,21 @@ export async function processWebhooks(env: Env) {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM widget_limits WHERE expires<?').bind(t),
     env.DB.prepare('DELETE FROM signups WHERE expires<?').bind(t),
+    env.DB.prepare('DELETE FROM campaign_hooks WHERE due_at IS NULL AND created_at<?').bind(t - 30 * 86400000),
     env.DB.prepare('DELETE FROM outbound_hooks WHERE due_at IS NULL AND created_at<?').bind(t - 30 * 86400000),
   ]);
   if (!env.MAILROOM_INTEGRATIONS) return;
   const { results } = await env.DB.prepare(
-    `SELECT h.* FROM outbound_hooks h JOIN project_features f ON h.product_id=f.product_id
-    WHERE f.webhook=1 AND due_at<=? AND attempts<6 ORDER BY due_at LIMIT 12`,
+    `SELECT h.id,h.product_id,h.message_id,h.status,h.created_at,h.attempts,h.due_at,NULL AS counts
+      FROM outbound_hooks h JOIN project_features f ON h.product_id=f.product_id
+      WHERE f.webhook=1 AND due_at<=? AND attempts<6
+     UNION ALL SELECT h.id,h.product_id,h.campaign_id,h.status,h.created_at,h.attempts,h.due_at,h.counts
+      FROM campaign_hooks h JOIN project_features f ON h.product_id=f.product_id
+      WHERE f.webhook=1 AND due_at<=? AND attempts<6 ORDER BY due_at LIMIT 12`,
   )
-    .bind(t)
+    .bind(t, t)
     .all<{
+      counts: string | null;
       id: string;
       product_id: string;
       message_id: string;
@@ -63,24 +69,25 @@ export async function processWebhooks(env: Env) {
       attempts: number;
     }>();
   for (const row of results) {
+    const table = row.counts === null ? 'outbound_hooks' : 'campaign_hooks';
     const { url, secret } = integration(env, row.product_id);
     if (!url || !secret) {
       // Temporarily missing configuration must not block other projects in the queue.
-      await env.DB.prepare("UPDATE outbound_hooks SET due_at=?,result='Configuration missing' WHERE id=? AND due_at<=?")
+      await env.DB.prepare(`UPDATE ${table} SET due_at=?,result='Configuration missing' WHERE id=? AND due_at<=?`)
         .bind(t + 300000, row.id, t)
         .run();
       continue;
     }
     const lease = await env.DB.prepare(
-      'UPDATE outbound_hooks SET attempts=attempts+1,due_at=? WHERE id=? AND attempts=? AND due_at<=?',
+      `UPDATE ${table} SET attempts=attempts+1,due_at=? WHERE id=? AND attempts=? AND due_at<=?`,
     )
       .bind(t + 300000, row.id, row.attempts, t)
       .run();
     if (!lease.meta.changes) continue;
     const body = JSON.stringify({
       id: row.id,
-      type: 'message.' + row.status,
-      message_id: row.message_id,
+      ...(row.counts === null ? { type: 'message.' + row.status, message_id: row.message_id }
+        : { type: 'campaign.' + row.status, campaign_id: row.message_id, counts: JSON.parse(row.counts) }),
       created_at: row.created_at,
     });
     const timestamp = String(Math.floor(now() / 1000));
@@ -104,7 +111,7 @@ export async function processWebhooks(env: Env) {
     }
     const delivered = code >= 200 && code < 300;
     const next = delivered || row.attempts >= 5 ? null : now() + 60000 * 3 ** row.attempts;
-    await env.DB.prepare('UPDATE outbound_hooks SET result=?,due_at=? WHERE id=? AND attempts=?')
+    await env.DB.prepare(`UPDATE ${table} SET result=?,due_at=? WHERE id=? AND attempts=?`)
       .bind(delivered ? 'delivered' : code ? 'HTTP ' + code : 'network failure', next, row.id, row.attempts + 1)
       .run();
   }

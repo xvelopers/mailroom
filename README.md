@@ -8,7 +8,7 @@ Each project has its own API keys, contacts, templates, domains and inbox. Authe
 
 - Send sign-in codes and password resets immediately. Trigger onboarding or follow-up emails from events.
 - Build localized templates visually or in HTML. Build [visual flows](docs/automation.md) with contact, segment, email and custom event triggers, branches, waits and conversion goals.
-- [Send campaigns](docs/campaigns.md) to Mailroom contacts, a one-time CSV or [subscribers from your application](docs/campaign-audiences.md). Review recipients, compare A/B variants and measure conversions.
+- [Send campaigns](docs/campaigns.md) to saved contacts and segments, CSV rows, direct recipients or [subscribers from your application](docs/campaign-audiences.md). Review recipients, compare A/B variants and measure conversions.
 - [Compose and triage inbox mail](docs/inbox-tools.md) with attachments, assignments, shared notes, drafts, saved replies and optional AI assistance.
 - [Manage project roles and integrations](docs/platform.md), including optional tracking, signed webhooks, Resend, Stripe events, signup forms and website chat.
 - Manage topic preferences and handle delivery reports, bounces and complaints from SES through SNS.
@@ -76,6 +76,8 @@ Keep credentials out of `.env.deploy`. Never commit `.dev.vars`, `.env.deploy` o
 Open **Project settings → API keys**. Start with **Test** and select **Create key**. Copy the key when it appears and store it privately as `MAILROOM_API_KEY`. Give each integration a separate [key with the permissions it needs](docs/api.md#authentication).
 
 - **[REST API](docs/api.md)** — Set `MAILROOM_URL` to your installation's origin on the server. Verify the project and key permissions with `GET /v1/whoami`.
+- **[Campaign API](docs/campaign-api.md)** — Open `/api-docs` on your installation, download `/openapi.json` or follow the [Next.js, Convex, Laravel, Python, Go and Rust examples](docs/campaign-examples.md).
+- **[PHP campaign SDK](sdk/php/Campaigns.php)** — Use PHP 8.1+ with cURL to draft, review, schedule and cancel campaigns.
 - **[TypeScript SDK](docs/sdk.md)** — Copy the [client](sdk/index.ts) into your server project and set the expected project slug.
 - **[MCP](docs/mcp.md)** — Expand **Connect a coding agent (MCP)** and copy your Worker's `/mcp` URL. Call `verify_project` with the expected slug. [Registry publication](docs/mcp.md#publish-a-self-hosted-server) is optional.
 

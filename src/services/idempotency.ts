@@ -24,7 +24,7 @@ function canonicalBody(body: unknown) {
 export async function idempotentRequest(
   env: Env, productId: string, operation: 'send' | 'events', key: string | undefined, body: unknown,
   run: () => Promise<Response>,
-  namespace?: 'test-send' | 'emails' | 'test-emails' | 'test-events',
+  namespace?: 'test-send' | 'emails' | 'test-emails' | 'test-events' | 'campaigns',
 ): Promise<Response> {
   if (key === undefined) return run();
   if (!/^[\x21-\x7e]{1,255}$/.test(key) || key.includes(',')) {

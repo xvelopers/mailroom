@@ -2,6 +2,8 @@
 
 Use **Campaigns** for a one-time email to a reviewed audience. Use a sequence when an event should start a separate run for each person.
 
+You can also [create and review drafts from your backend](campaign-api.md) or use the [campaign MCP tools](mcp.md#common-tasks).
+
 ## Try a draft with demo contacts
 
 After [starting the local demo](../README.md), open **Fieldwork**. Hover, focus or tap an information icon for help with a field. Press Escape or tap outside to close it.

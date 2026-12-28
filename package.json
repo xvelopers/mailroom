@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.client.json",
     "test": "node scripts/test-deploy-config.mjs && node scripts/test-deploy-button.mjs && node scripts/test-project-cloudflare.mjs && node scripts/test-project-settings.mjs && node scripts/test-idempotency.mjs && npm run test:inbox && node scripts/test-contact-timeline.mjs && node scripts/test-mcp.mjs && npm run test:platform",
     "test:inbox": "node scripts/test-inbox-replies.mjs && node scripts/test-inbox-forwarding.mjs && node scripts/test-manual-forward.mjs && node scripts/test-inbox-push.mjs && node scripts/test-push-client.mjs && node scripts/test-inbox-tools.mjs",
-    "test:platform": "node scripts/test-automation.mjs && node scripts/test-campaigns.mjs && node scripts/test-platform.mjs && node scripts/test-sdk.mjs",
+    "test:platform": "node scripts/test-automation.mjs && node scripts/test-campaigns.mjs && node scripts/test-campaign-api.mjs && node scripts/test-platform.mjs && node scripts/test-sdk.mjs",
     "push:prepare": "node scripts/prepare-push.mjs",
     "mcp:prepare": "node scripts/prepare-mcp.mjs",
     "mcp:check": "node scripts/check-mcp.mjs",
@@ -56,6 +56,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
+    "swagger-ui-dist": "^5.36.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "wrangler": "^4.171.0"

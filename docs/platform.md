@@ -71,6 +71,8 @@ Add an optional [audience connection](campaign-audiences.md) under the same proj
 
 Select **Send signed delivery webhooks**. Mailroom queues status changes for real messages, including suppressions. The JSON body contains an event ID, a type such as `message.sent`, a `message_id` and `created_at` in Unix milliseconds. It omits recipient addresses, subjects and bodies.
 
+The same endpoint receives [campaign events](campaign-api.md#campaign-webhooks) for progress, completion and cancellation. Handle these separately using `campaign_id` and `counts`. Only message events have a `message_id`.
+
 Verify `Mailroom-Signature` against the exact raw body. Use the shared secret to compute HMAC-SHA256 over the UTF-8 bytes of `Mailroom-Timestamp`, a literal period and the raw body, then encode as base64url without padding. Compare in constant time. Reject stale timestamps (seconds), deduplicate by event ID, persist the event and return HTTP 2xx. Do not rely on arrival order.
 
 The scheduler tries up to six times with increasing delays. It does not follow redirects. Check **Webhook deliveries** for recent results and retry exhausted deliveries after fixing the receiver. A retry preserves the event ID. Finished records are cleaned up after 30 days.

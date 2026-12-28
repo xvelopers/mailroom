@@ -61,6 +61,12 @@ The same project, endpoint, key and JSON payload replay the recorded response fo
 
 Provide `text`, `html` or both. Optional `reply_to` takes one address. The response includes `id` and, for simulation, `test: true`. The request limit is 1 MiB. Batch requests, attachments, CC, BCC and scheduling are unsupported on this endpoint. For marketing updates use [campaigns](campaigns.md) or [sequences](automation.md).
 
+## Campaigns and segments
+
+Use [the campaign API](campaign-api.md) for one-time updates. Send `POST /v1/campaigns` with an optional `Idempotency-Key` to create a draft. Review recipients and exclusions before confirming a separate scheduling request. Read and full project keys can inspect campaigns. Only full keys can create, schedule or cancel them.
+
+Your installation serves the interactive campaign reference at `/api-docs` and its OpenAPI document at `/openapi.json`. See [framework examples](campaign-examples.md) for server-side code.
+
 ## Send an authentication email
 
 Use a template in the `auth` stream. For updates, declare an event and attach a sequence.

@@ -81,6 +81,32 @@ export type Sequence = Required<SequenceInput> & {
 };
 export type SequenceSummary = Pick<Sequence, 'key' | 'name' | 'trigger_event' | 'status'> & { steps: number; active: number };
 
+export type CampaignAudience =
+  | { source: 'contacts'; segment?: string }
+  | { source: 'connected_app'; segment?: string }
+  | { source: 'csv'; consent: true; csv: string }
+  | { source: 'direct'; consent: true; recipients: (string | { email: string; locale?: string; attributes?: Data })[] };
+export type CampaignDraft = {
+  name: string; template: string; audience: CampaignAudience;
+  variant_a?: string; variant_b?: string; track?: boolean; goal?: string; topic_consent?: 'explicit' | 'preferences';
+};
+export type CampaignSummary = {
+  id: string; name: string; segment_name: string; scheduled_at: number | null; created_at: number;
+  status: 'draft' | 'scheduled' | 'running' | 'completed' | 'cancelled';
+};
+export type Campaign = CampaignSummary & {
+  updated_at: number; template_key: string; audience_source: CampaignAudience['source']; audience_error: string | null;
+  variant_a: string; variant_b: string | null; goal: string | null; track: number; topic: string | null;
+  explicit_opt_ins: boolean; progress_batch: number;
+  metrics: Array<{ variant: string } & Record<'eligible' | 'pending' | 'excluded' | 'sent' | 'delivered' | 'failed' |
+    'suppressed' | 'uncertain' | 'opened' | 'clicked' | 'converted', number>>;
+  exclusions: Array<{ reason: string; count: number }>;
+};
+export type CampaignRecipient = {
+  contact_id: string; email: string; variant: string; status: string; reason: string | null; delivery: string | null;
+};
+type Page<T> = { data: T[]; next_page: number | null };
+
 export class MailroomError extends Error {
   readonly status: number;
   readonly code: string;
@@ -160,6 +186,25 @@ export class Mailroom {
     if (identity.product?.slug !== this.#product) throw new MailroomError(403, 'wrong_project', 'Unexpected Mailroom project.');
     return identity;
   }
+
+  readonly campaigns = {
+    segments: (options?: RequestOptions) =>
+      this.#request<{ data: { id: string; name: string }[] }>('GET', '/segments', undefined, options),
+    list: (page = 0, options?: RequestOptions) =>
+      this.#request<Page<CampaignSummary & { sent: number }>>('GET', '/campaigns?page=' + encodeURIComponent(page), undefined, options),
+    create: (input: CampaignDraft, options?: SendOptions) =>
+      this.#request<Campaign>('POST', '/campaigns', input, options),
+    get: (id: string, options?: RequestOptions) =>
+      this.#request<Campaign>('GET', '/campaigns/' + segment(id), undefined, options),
+    recipients: (id: string, page = 0, view: 'all' | 'eligible' | 'excluded' | 'skipped' = 'all', options?: RequestOptions) =>
+      this.#request<Page<CampaignRecipient>>('GET', '/campaigns/' + segment(id) + '/recipients?page=' +
+        encodeURIComponent(page) + '&view=' + encodeURIComponent(view), undefined, options),
+    /** Live delivery. scheduled_at is Unix milliseconds. Omit for the next available tick. */
+    schedule: (id: string, input: { confirm: true; scheduled_at?: number }, options?: RequestOptions) =>
+      this.#request<Campaign>('POST', '/campaigns/' + segment(id) + '/schedule', input, options),
+    cancel: (id: string, options?: RequestOptions) =>
+      this.#request<Campaign>('POST', '/campaigns/' + segment(id) + '/cancel', {}, options),
+  };
 
   sendAuth(email: AuthEmail, options?: SendOptions) {
     return this.#request<AuthResult>('POST', '/send', email, options);

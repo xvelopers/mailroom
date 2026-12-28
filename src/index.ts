@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { Env } from './env';
 import { HttpError } from './lib/util';
+import { campaignSpec } from './lib/campaignSpec';
 import { api } from './routes/api';
 import { auth } from './routes/auth';
 import { pub } from './routes/public';
@@ -51,6 +52,22 @@ app.get('/health', (c) => c.json({ ok: true }));
 app.on(['GET', 'HEAD'], '/assets/*', (c) => c.env.ASSETS.fetch(c.req.raw));
 app.on(['GET', 'HEAD'], '/sender-logos/:slug/:file', (c) =>
   serveSenderLogo(c.env, c.req.param('slug'), c.req.param('file'), c.req.method === 'HEAD'));
+app.get('/openapi.json', c => c.json(campaignSpec));
+app.get('/api-docs', c => {
+  c.header('Content-Security-Policy', "default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'");
+  c.header('Referrer-Policy', 'no-referrer');
+  return c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1"><title>Campaign API · Mailroom</title>
+    <link rel="stylesheet" href="/assets/api-docs/swagger-ui.css">
+    <style>body{margin:0;color:#171717;font:14px system-ui}nav{display:flex;align-items:center;gap:20px;padding:18px 4%;border-bottom:1px solid #ddd}nav a{color:inherit}nav a:last-child{margin-left:auto}.swagger-ui .info{margin:28px 0}.swagger-ui .opblock{box-shadow:none!important;background:#fafafa!important;border-color:#ddd!important}.swagger-ui .opblock-summary{border-color:#ddd!important}.swagger-ui .opblock .opblock-summary-method{background:#242424!important}.swagger-ui .opblock-post .opblock-summary-method{background:#2b604a!important}.swagger-ui .info a{color:#444}@media(prefers-color-scheme:dark){html{background:#fff;filter:invert(.91) hue-rotate(180deg)}}</style>
+    </head><body><nav><strong>Mailroom</strong><a href="/">Dashboard</a><a href="/openapi.json">OpenAPI JSON</a></nav>
+    <main id="swagger-ui"></main><script src="/assets/api-docs/swagger-ui-bundle.js"></script><script src="/api-docs/init.js"></script></body></html>`);
+});
+app.get('/api-docs/init.js', c => c.body(`SwaggerUIBundle({
+  url:'/openapi.json',dom_id:'#swagger-ui',deepLinking:true,validatorUrl:null,
+  persistAuthorization:false,queryConfigEnabled:false,displayRequestDuration:true,
+  requestInterceptor:request=>{request.redirect='error';return request}
+});`, 200, { 'Content-Type': 'application/javascript; charset=utf-8' }));
 app.route('/v1', api);
 app.route('/', extensions);
 app.get('/.well-known/mcp-registry-auth', (c) => {

@@ -11,7 +11,8 @@ interface Content {
   template: Template;
   variants: TemplateVariant[];
   explicit?: boolean;
-  source?: 'app' | 'csv';
+  source?: ExternalAudience['kind'];
+  appSegment?: string;
   endpoint?: string;
 }
 
@@ -30,6 +31,7 @@ export interface Campaign {
   status: 'draft' | 'scheduled' | 'running' | 'completed' | 'cancelled';
   scheduled_at: number | null;
   audience_error: string | null;
+  progress_batch: number;
   created_at: number;
   updated_at: number;
 }
@@ -78,7 +80,7 @@ export async function createCampaign(env: Env, p: Product, input: Draft) {
   if (await env.DB.prepare('SELECT 1 FROM campaigns WHERE id=? AND product_id=?').bind(id, p.id).first()) return { id, created: false };
   const snapshot = external ? await snapshotAudience(env, p.id, template.topic, external) : null;
   const content = JSON.stringify({ template: { ...template, sample_data: '{}' }, variants, explicit,
-    source: external?.kind, endpoint: snapshot?.endpoint });
+    source: external?.kind, endpoint: snapshot?.endpoint, appSegment: external?.kind === 'app' ? external.segment : undefined });
   if (new TextEncoder().encode(content).length > 1_500_000) throw new HttpError(400, 'Shorten the template before scheduling.');
   const segment = snapshot ? { name: snapshot.name, filters: '{}' } : audience(await listSegments(env, p.id), input.segment);
   const t = now();
@@ -274,7 +276,7 @@ export async function processCampaigns(env: Env) {
   let eligible: Set<string> | undefined;
   if (content.source === 'app' && pending.length) {
     try {
-      eligible = await recheckAudience(env, p.id, content.endpoint!, content.template.topic, pending.map(r => r.email));
+      eligible = await recheckAudience(env, p.id, content.endpoint!, content.template.topic, pending.map(r => r.email), content.appSegment);
     } catch {
       // No claims were made. Retry the consent check on a later cron tick.
       await env.DB.prepare("UPDATE campaigns SET audience_error=? WHERE id=? AND status='running'")
@@ -289,8 +291,11 @@ export async function processCampaigns(env: Env) {
     if (now() - t > 50_000 || !await dispatch(env, p, campaign, content, filters, recipient, !eligible || eligible.has(recipient.email))) break;
     processed++;
   }
-  await env.DB.prepare(`UPDATE campaigns SET status='completed',updated_at=? WHERE id=? AND status='running'
-    AND NOT EXISTS (SELECT 1 FROM campaign_recipients WHERE campaign_id=? AND status IN ('pending','sending'))`)
-    .bind(now(), campaign.id, campaign.id).run();
+  // Updating the batch counter and the final status together queues one durable
+  // webhook for this batch, including when a previously interrupted claim expires.
+  await env.DB.prepare(`UPDATE campaigns SET status=CASE WHEN EXISTS
+    (SELECT 1 FROM campaign_recipients WHERE campaign_id=? AND status IN ('pending','sending'))
+    THEN 'running' ELSE 'completed' END, updated_at=?, progress_batch=progress_batch+?
+    WHERE id=? AND status='running'`).bind(campaign.id, now(), Number(processed > 0), campaign.id).run();
   return processed;
 }

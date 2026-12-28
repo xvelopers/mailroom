@@ -70,6 +70,26 @@ try {
   assert.deepEqual(await call('send_event', event), sent);
   assert.equal((await call('send_event', { ...event, properties: { changed: true } })).isError, true);
   assert.equal((await call('get_contact_timeline', { id: 'alice' })).isError, false);
+  await DB.batch([
+    DB.prepare("INSERT INTO templates(id,product_id,key,name,stream,created_at,updated_at) VALUES ('n','p','newsletter','News','updates',1,1)"),
+    DB.prepare("INSERT INTO template_variants(id,template_id,locale,variant,subject,text,updated_at) VALUES ('v','n','en','default','News','Hi',1)"),
+  ]);
+  assert.equal((await call('list_segments', {})).isError, false);
+  const draft = { name:'News', template:'newsletter', audience:{ source:'direct', recipients:['pat@example.test'], consent:true }, idempotency_key:'first' };
+  const created = await call('create_campaign', draft);
+  assert.equal(created.isError,false,created.content[0].text);
+  const campaign = JSON.parse(created.content[0].text);
+  assert.equal(campaign.status, 'draft');
+  assert.deepEqual(await call('create_campaign', draft), created);
+  const ref = { id:campaign.id };
+  assert.equal((await call('get_campaign', ref)).isError,false);
+  assert.equal((await call('list_campaign_recipients', { ...ref,page:0,view:'eligible' })).isError,false);
+  assert.equal((await call('schedule_campaign', ref)).isError,true);
+  assert.equal((await call('schedule_campaign', { ...ref,confirm:true,scheduled_at:Date.now()+60000 })).isError,false);
+  assert.equal((await call('cancel_campaign', ref)).isError,false);
+  await DB.prepare("UPDATE api_keys SET scope='read'").run();
+  assert.equal((await call('list_campaigns', {})).isError,false);
+  assert.equal((await call('create_campaign', draft)).isError,true);
   await DB.prepare('UPDATE api_keys SET revoked_at=1').run();
   assert.equal((await post('tools/list')).status, 401);
   console.log('Passed MCP access, discovery, tool permissions, idempotency and contact timeline checks.');

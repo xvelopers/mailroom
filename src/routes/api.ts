@@ -39,6 +39,7 @@ import {
 import { HttpError, now, parseJson, sha256, timingSafeEqual } from '../lib/util';
 import { deleteEventType, getEventType, listEventTypes, serializeEventType, upsertEventType } from '../services/events';
 import { productChecklist } from '../services/status';
+import { registerCampaignApi } from './campaigns';
 import { guide } from '../guide';
 
 import type { KeyScope } from '../services/products';
@@ -119,6 +120,8 @@ async function product(c: C): Promise<Product> {
   if (!slug) throw new HttpError(400, 'Admin keys must name a product: X-Mailroom-Product: <slug>', 'product_required');
   return requireProduct(c.env, slug);
 }
+
+registerCampaignApi(api, product);
 
 // ---------- Sending ----------
 

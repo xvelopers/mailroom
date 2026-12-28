@@ -1,8 +1,18 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { defineConfig } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  plugins: [tailwindcss()],
+  plugins: [tailwindcss(), {
+    name: 'local-api-docs',
+    buildStart() {
+      const resolve = createRequire(import.meta.url).resolve;
+      for (const asset of ['swagger-ui-bundle.js', 'swagger-ui.css', 'LICENSE']) {
+        this.emitFile({ type: 'asset', fileName: 'assets/api-docs/' + asset, source: readFileSync(resolve('swagger-ui-dist/' + asset)) });
+      }
+    },
+  }],
   build: {
     cssCodeSplit: false,
     rollupOptions: {

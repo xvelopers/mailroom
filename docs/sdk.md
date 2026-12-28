@@ -56,6 +56,22 @@ await mail.trackEvent({
 
 `sendAuth` renders an authentication template. Inspect the result's `status` for `sent`, `simulated`, or `suppressed`. Direct email accepts a single sender on `auth.<project-domain>`, one recipient, a subject, and `html`, `text`, or both. Its response includes `id` and, for simulations, `test: true`. For updates, use events and [sequences](automation.md). Event properties are stored, so leave out passwords and sign-in codes.
 
+## Draft and review a campaign
+
+Use a **full** project key for writes. A read key can inspect campaigns. Test and send keys cannot access them. Choose an updates template and a [supported audience](campaign-api.md#audience-choices).
+
+```ts
+const draft = await mail.campaigns.create({
+  name: 'Monthly news',
+  template: 'newsletter',
+  audience: { source: 'contacts' },
+}, { idempotencyKey: 'news-42-draft-1' });
+const firstPage = await mail.campaigns.recipients(draft.id, 0, 'eligible');
+const report = await mail.campaigns.get(draft.id);
+```
+
+Use `mail.campaigns.segments()` to find segment IDs and `mail.campaigns.list(page)` for existing campaigns. Review all pages before calling `mail.campaigns.schedule(draft.id, { confirm: true })`. This authorizes live delivery. Include `scheduled_at` in Unix milliseconds to schedule for later. Use `mail.campaigns.cancel(draft.id)` to stop pending deliveries. See [PHP and other backend examples](campaign-examples.md).
+
 ## Manage a sequence
 
 Use a full key in a separate server process for changes. Declare the referenced events and create the updates templates first. This example saves a paused flow.

@@ -3,7 +3,7 @@ import { bodyLimit } from 'hono/body-limit';
 import type { ReactNode } from 'react';
 import type { Product, Template, TemplateVariant } from '../env';
 import { htmlToText } from '../lib/render';
-import { HttpError, newId, now } from '../lib/util';
+import { HttpError, isKey, newId, now } from '../lib/util';
 import { canManageProject } from '../services/access';
 import {
   BATCH_SIZE, campaignExclusions, campaignMetrics, campaignRecipients, cancelCampaign, createCampaign, getCampaign,
@@ -306,7 +306,12 @@ async function newCampaign(c: C, p: Product) {
           <p className={muted}>Include an <code>email</code> column and up to 1,000 recipients per file (1 MiB). Extra columns personalize this campaign only.</p>
           <FieldLabel className={actions}><Checkbox name="permission" required value="1" /> Everyone in this file agreed to receive these updates.</FieldLabel>
         </fieldset>
-        <p hidden data-source="app" className={muted}>Review fetches subscribers from your application. Mailroom checks with the app again before each delivery batch.</p>
+        {app && <fieldset hidden disabled data-source="app" className="max-w-md space-y-2">
+          <Labeled id="app_segment" label="Application segment (optional)" help="The app must recognize and confirm this segment at review and delivery. Leave it empty for all eligible subscribers.">
+            <Input id="app_segment" name="app_segment" placeholder="All app subscribers" maxLength={100} />
+          </Labeled>
+          <p className={muted}>Mailroom checks with the app again before each delivery batch.</p>
+        </fieldset>}
         <p hidden data-source="csv app" className={muted}>New addresses stay out of All contacts and flows. Mailroom keeps delivery history and unsubscribe preferences.</p>
         {names.length === 1 && <p className={muted}>
           To compare two versions, <a className={link} href={projectPath(p.slug, 'templates') + '/' + template.key} target="_blank" rel="noopener">duplicate a template variant</a> in a new tab, save it and refresh this form.
@@ -554,7 +559,9 @@ export function registerCampaigns(dash: Hono<DashEnv>) {
           external = { kind: 'csv', csv: new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(await f.file.arrayBuffer()) };
         } catch { throw new HttpError(400, 'Upload a UTF-8 CSV file.'); }
       } else if (source === 'app') {
-        external = { kind: 'app' };
+        const segment = str(f.app_segment).trim();
+        if (segment && !isKey(segment)) throw new HttpError(400, 'Enter a valid application segment.');
+        external = { kind: 'app', segment: segment || undefined };
       } else if (source !== 'contacts' || typeof f.segment !== 'string') {
         throw new HttpError(400, 'Choose an audience.');
       }

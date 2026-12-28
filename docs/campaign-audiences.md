@@ -57,6 +57,12 @@ The limits are 500 rows and 1 MiB per response, 40 pages, 10,000 rows, 1.8 MB of
 
 Return only addresses from the request that still qualify. Here Pat is skipped. Mailroom never adds a new recipient during delivery. An unavailable endpoint, unexpected address or malformed reply leaves the batch pending. The scheduler retries the check automatically. Cancel the campaign if the endpoint will remain unavailable. Local unsubscribe, suppression and topic rules apply separately.
 
+## Application segments
+
+Enter a segment key in the **Connected application** audience field or use `{"source":"connected_app","segment":"premium-users"}` in the [campaign API](campaign-api.md). Mailroom includes `"segment":"premium-users"` on each list and check request. Apply the same segment filter to both actions and return the exact segment key alongside `recipients` or `eligible`. A missing or mismatched echo blocks review or pauses delivery. Reject unknown segments. Without a segment the existing request and response formats still work.
+
+See the [Convex example](campaign-examples.md#convex-http-connector) for a filtered audience.
+
 ## Laravel example
 
 This example assumes one application with numeric user IDs, unique lower-case email addresses, a verified email timestamp and a boolean `marketing_opt_in`. Adapt those fields to the consent records in your app. It accepts general updates only. Add topic-specific checks before using templates with a topic.
@@ -75,7 +81,7 @@ use Illuminate\Support\Facades\Route;
 Route::post('/mailroom/audience', function (Request $request) {
     $token = (string) config('services.mailroom.audience_token');
     abort_unless(strlen($token) >= 32 && hash_equals($token, (string) $request->bearerToken()), 401);
-    abort_if($request->input('topic') !== null, 422);
+    abort_if($request->input('topic') !== null || $request->input('segment') !== null, 422);
 
     $users = User::query()->whereNotNull('email_verified_at')->where('marketing_opt_in', true);
     if ($request->input('action') === 'check') {
