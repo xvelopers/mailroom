@@ -5,7 +5,7 @@ import { Input } from './ui/input';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { AtSign, Circle, CircleCheck, Braces, Eye, Inbox as InboxIcon, Mail, MessagesSquare, Paperclip, Search, SlidersHorizontal, Tag, Workflow, Zap } from 'lucide-react';
+import { AtSign, Circle, CircleCheck, Braces, Eye, Inbox as InboxIcon, Mail, MessagesSquare, Paperclip, Search, SlidersHorizontal, Workflow } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import type { Env, Product, Stream } from '../env';
@@ -46,6 +46,7 @@ import {
   createTopic,
 } from '../services/templates';
 import { dashboardDocument, Flash } from './layout';
+import { ResourceSheet } from './resource-sheet';
 import { DetailBlock, DetailJumpLink, DetailLayout, type DetailLayoutProps } from './detail-layout';
 import { SequenceFlow, type SequenceFlowProps } from './sequence-flow';
 import { ContactsTable, EventsTable, TopicsTable, type ContactRow, type EnrollmentRow } from './detail-tables';
@@ -1077,11 +1078,9 @@ dash.get('/p/:slug/templates', async (c) => {
   return DetailPage(c, productNav(p, 'templates'), {
     title: 'Templates',
     metadata: <><Badge>{rows.length} {rows.length === 1 ? 'template' : 'templates'}</Badge><span>Edit each language and variant, or sync templates through <code>PUT /v1/templates/:key</code>.</span></>,
-    actions: <DetailJumpLink href="#new-template">New template</DetailJumpLink>,
-    sidebarLabel: 'New template',
-    sidebar: (
-      <DetailBlock title="New template" id="new-template" icon={Mail}>
-        <form method="post" action={`/p/${p.slug}/templates`} data-new-template className="space-y-4">
+    actions: (
+      <ResourceSheet title="New template" open={Boolean(c.req.query('new'))}>
+        <form method="post" action={`/p/${p.slug}/templates`} className="space-y-4">
           <Field>
             <FieldLabel htmlFor="field-name" help="Give the template a recognizable name for the team. Recipients see the subject line instead.">Name</FieldLabel>
             <Input id="field-name" name="name" placeholder="Welcome email" required />
@@ -1097,7 +1096,7 @@ dash.get('/p/:slug/templates', async (c) => {
           <KeySettings kind="template" taken={rows.map(t => t.key)} />
           <Button type="submit">Create & edit</Button>
         </form>
-      </DetailBlock>
+      </ResourceSheet>
     ),
     children: (
       <div className="template-groups">
@@ -1444,15 +1443,13 @@ dash.get('/p/:slug/sequences', async (c) => {
   return DetailPage(c, productNav(p, 'sequences'), {
     title: 'Flows',
     metadata: <><Badge>{rows.length} {rows.length === 1 ? 'flow' : 'flows'}</Badge><span>Send emails, branch on customer data, and wait for events.</span></>,
-    actions: <DetailJumpLink href="#new-sequence">New flow</DetailJumpLink>,
-    sidebarLabel: 'New flow',
-    sidebar: (
-      <DetailBlock title="New flow" id="new-sequence" icon={Workflow}>
+    actions: (
+      <ResourceSheet title="New flow">
         <form method="post" action={`/p/${p.slug}/sequences`} className="space-y-4">
           <p className="text-sm text-muted-foreground">New flows start paused. Review the steps before activating.</p>
           <TriggerPicker options={options} project={`/p/${p.slug}`} taken={rows.map(s => s.key)} />
         </form>
-      </DetailBlock>
+      </ResourceSheet>
     ),
     children: (
       <Card className="table-panel">
@@ -1662,10 +1659,8 @@ dash.get('/p/:slug/events', async (c) => {
   return DetailPage(c, productNav(p, 'events'), {
     title: 'Events',
     metadata: <><Badge>{events.length} declared</Badge><span>Declare the events {p.name} reports and the events that start or stop flows.</span></>,
-    actions: <DetailJumpLink href="#declare-event">Declare event</DetailJumpLink>,
-    sidebarLabel: 'Declare an event',
-    sidebar: (
-      <DetailBlock title="Declare event" id="declare-event" icon={Zap}>
+    actions: (
+      <ResourceSheet title="New event">
         <form method="post" action={projectPath(p.slug, 'events')} className="space-y-3">
           <Field>
             <FieldLabel htmlFor="field-name" help="Use the exact event name your app sends. Declaring it here makes it available for segments, sequences and campaign goals. It won’t trigger anything by itself.">Name</FieldLabel>
@@ -1675,10 +1670,10 @@ dash.get('/p/:slug/events', async (c) => {
             <FieldLabel htmlFor="field-description" help="Describe the moment your app reports the event so teammates know when to use it.">When the app sends it</FieldLabel>
             <Input id="field-description" name="description" placeholder="After the user confirms their email" />
           </Field>
-          <Button type="submit">Declare</Button>
+          <Button type="submit">Declare event</Button>
           <p className="text-xs leading-relaxed text-muted-foreground mt-2">Name events as thing.past_tense. Saving an existing name updates its description.</p>
         </form>
-      </DetailBlock>
+      </ResourceSheet>
     ),
     children: <EventsTable rows={rows} slug={p.slug} />,
   });
@@ -1713,10 +1708,8 @@ dash.get('/p/:slug/topics', async (c) => {
   return DetailPage(c, productNav(p, 'topics'), {
     title: 'Topics',
     metadata: <><Badge>{topics.length} {topics.length === 1 ? 'topic' : 'topics'}</Badge><span>People can mute updates by topic on their email preferences page.</span></>,
-    actions: <DetailJumpLink href="#topic-form">{formTitle}</DetailJumpLink>,
-    sidebarLabel: 'Topic settings',
-    sidebar: (
-      <DetailBlock title={formTitle} id="topic-form" icon={Tag}>
+    actions: (
+      <ResourceSheet title={formTitle} edit={!!topic} open={!!topic} returnTo={topic ? action : undefined}>
         <form method="post" action={action} className="space-y-3">
           {topic && <>
             <input type="hidden" name="topic_id" value={topic.id} />
@@ -1738,12 +1731,9 @@ dash.get('/p/:slug/topics', async (c) => {
             </FormSelect>
           </Field>
           {!topic && <KeySettings kind="topic" taken={topics.map(t => t.key)} />}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit">{topic ? 'Save topic' : 'Add topic'}</Button>
-            {topic && <a className={buttonVariants({ variant: 'outline' })} href={action}>Cancel</a>}
-          </div>
+          <Button type="submit">{topic ? 'Save topic' : 'Create topic'}</Button>
         </form>
-      </DetailBlock>
+      </ResourceSheet>
     ),
     children: <TopicsTable topics={topics} action={action} />,
   });

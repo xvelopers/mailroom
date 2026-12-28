@@ -15,6 +15,7 @@ import { activities, audience, listSegments, previewSegment, saveSegment, type F
 import { listTemplates, listTopics, listVariants, renderVariant, requireTemplate } from '../services/templates';
 import { contactPath } from './contact-timeline';
 import { DetailPage, form, go, productNav, requirePageProject, str, type C, type DashEnv } from './routes';
+import { ResourceSheet } from './resource-sheet';
 import { projectPath } from './shell';
 import { Badge } from './ui/badge';
 import { Button, buttonVariants } from './ui/button';
@@ -101,10 +102,50 @@ async function segmentPage(c: C, p: Product) {
   const preview = await previewSegment(c.env, p, f);
   const edit = canEdit(c);
   const csv = root + '/contacts.csv';
+  const filtersForm = (values: Filters, segment?: typeof selected) => (
+    <form className="space-y-4" method="post" action={root}>
+      <input type="hidden" name="id" value={segment?.id ?? ''} />
+      <p className={muted}>Contacts must match every filter. A blank field adds no restriction.</p>
+      <div className="grid min-w-0 items-end gap-4 sm:grid-cols-2">
+        <Labeled id="name" label="Segment name" help="Give this audience a unique name you’ll recognize when creating a campaign.">
+          <Input id="name" name="name" required maxLength={100} defaultValue={segment?.id ? segment.name : ''} placeholder="Recent signups" />
+        </Labeled>
+        <Labeled id="locale" label="Locale" help={'Match an exact locale such as en or en-GB. Contacts without one use the project default, ' + p.default_locale + '.'}>
+          <Input id="locale" name="locale" defaultValue={values.locale} placeholder={p.default_locale} />
+        </Labeled>
+        <Choices id="topic" label="Subscribed to" help="Filter by topic preferences and defaults. Topic-only signups must have explicitly joined the selected topic."
+          options={topics.map(t => [t.key, t.name])} empty={topics.length ? 'Any topic' : 'No topics yet'} value={values.topic} />
+        <Labeled id="attribute" label="Contact attribute" help="Use a top-level attribute name exactly as it appears in the contact record, such as plan.">
+          <Input id="attribute" name="attribute" defaultValue={values.attribute} placeholder="plan" />
+        </Labeled>
+        <Labeled id="value" label="Equals" help="Enter an exact, case-sensitive value. For a yes or no attribute, enter true or false.">
+          <Input id="value" name="value" defaultValue={values.value} placeholder="free" />
+        </Labeled>
+        <Choices id="activity" label="Email activity" help="Sent means Mailroom sent the contact an email. No recorded opens or clicks also includes people who received only untracked mail."
+          options={Object.entries(activities)} empty="Any activity" value={values.activity} />
+        <Choices id="event" label="Event" help="Choose a named event reported by your app. Add new event names under Events."
+          options={events.map(e => [e.name, e.name])} empty={events.length ? 'Any event' : 'No events yet'} value={values.event} />
+        <Choices id="withoutEvent" label="Event condition" help="Occurred requires at least one matching event. Did not occur excludes people with that event during the selected period."
+          options={[['0', 'Occurred'], ['1', 'Did not occur']]} value={values.withoutEvent ? '1' : '0'} disabled={!events.length} />
+        <Labeled id="days" label="Lookback window (days)" help="Limit both the event and email activity filters to the last 1–3,650 days. Leave blank for all recorded history.">
+          <Input id="days" name="days" type="number" min={1} max={3650} defaultValue={values.days} placeholder="All time" />
+        </Labeled>
+      </div>
+      <div className={actions}>
+        <Button type="submit">Save and preview</Button>
+        {segment?.id && <Button type="submit" formAction={root + '/delete'} formNoValidate variant="destructive" data-confirm="Delete this saved segment? Contacts and campaigns will stay intact.">Delete segment</Button>}
+      </div>
+    </form>
+  );
   return DetailPage(c, productNav(p, 'segments'), {
     title: 'Segments',
     metadata: 'Save a group of contacts and preview who matches your filters.',
-    actions: <a href={projectPath(p.slug, 'campaigns')} className={secondary}>Campaigns</a>,
+    actions: (
+      <div className={actions}>
+        <a href={projectPath(p.slug, 'campaigns')} className={secondary}>Campaigns</a>
+        {edit && <ResourceSheet title="New segment" wide open={Boolean(c.req.query('new'))}>{filtersForm({})}</ResourceSheet>}
+      </div>
+    ),
     children: (
       <>
         <nav className={actions} aria-label="Saved segments">
@@ -113,45 +154,7 @@ async function segmentPage(c: C, p: Product) {
               className={buttonVariants({ variant: selected.id === s.id ? 'secondary' : 'outline', size: 'sm' })}
               href={s.id ? root + '?id=' + s.id : root}>{s.name}</a>
           ))}
-          {edit && <a className={buttonVariants({ size: 'sm' })} href={root + '?new=1#filters'}>New segment</a>}
         </nav>
-
-        {edit && <details id="filters" className="border-y py-4" open={Boolean(c.req.query('new')) || !segments.length}>
-          <summary className="cursor-pointer text-sm font-medium">{selected.id ? 'Edit filters' : 'Create a segment'}</summary>
-          <form className="mt-4 space-y-4" method="post" action={root}>
-            <input type="hidden" name="id" value={selected.id} />
-            <p className={muted}>Contacts must match every filter. A blank field adds no restriction.</p>
-            <div className={grid}>
-              <Labeled id="name" label="Segment name" help="Give this audience a unique name you’ll recognize when creating a campaign.">
-                <Input id="name" name="name" required maxLength={100} defaultValue={selected.id ? selected.name : ''} placeholder="Recent signups" />
-              </Labeled>
-              <Labeled id="locale" label="Locale" help={'Match an exact locale such as en or en-GB. Contacts without one use the project default, ' + p.default_locale + '.'}>
-                <Input id="locale" name="locale" defaultValue={f.locale} placeholder={p.default_locale} />
-              </Labeled>
-              <Choices id="topic" label="Subscribed to" help="Filter by topic preferences and defaults. Topic-only signups must have explicitly joined the selected topic."
-                options={topics.map(t => [t.key, t.name])} empty={topics.length ? 'Any topic' : 'No topics yet'} value={f.topic} />
-              <Labeled id="attribute" label="Contact attribute" help="Use a top-level attribute name exactly as it appears in the contact record, such as plan.">
-                <Input id="attribute" name="attribute" defaultValue={f.attribute} placeholder="plan" />
-              </Labeled>
-              <Labeled id="value" label="Equals" help="Enter an exact, case-sensitive value. For a yes or no attribute, enter true or false.">
-                <Input id="value" name="value" defaultValue={f.value} placeholder="free" />
-              </Labeled>
-              <Choices id="activity" label="Email activity" help="Sent means Mailroom sent the contact an email. No recorded opens or clicks also includes people who received only untracked mail."
-                options={Object.entries(activities)} empty="Any activity" value={f.activity} />
-              <Choices id="event" label="Event" help="Choose a named event reported by your app. Add new event names under Events."
-                options={events.map(e => [e.name, e.name])} empty={events.length ? 'Any event' : 'No events yet'} value={f.event} />
-              <Choices id="withoutEvent" label="Event condition" help="Occurred requires at least one matching event. Did not occur excludes people with that event during the selected period."
-                options={[['0', 'Occurred'], ['1', 'Did not occur']]} value={f.withoutEvent ? '1' : '0'} disabled={!events.length} />
-              <Labeled id="days" label="Lookback window (days)" help="Limit both the event and email activity filters to the last 1–3,650 days. Leave blank for all recorded history.">
-                <Input id="days" name="days" type="number" min={1} max={3650} defaultValue={f.days} placeholder="All time" />
-              </Labeled>
-            </div>
-            <div className={actions}>
-              <Button type="submit">Save and preview</Button>
-              {selected.id && <Button type="submit" formAction={root + '/delete'} formNoValidate variant="destructive" data-confirm="Delete this saved segment? Contacts and campaigns will stay intact.">Delete segment</Button>}
-            </div>
-          </form>
-        </details>}
 
         <section className="space-y-3">
           <div className={actions}>
@@ -160,8 +163,9 @@ async function segmentPage(c: C, p: Product) {
             <Badge variant={preview.total > preview.blocked ? 'success' : 'secondary'}>{preview.total - preview.blocked} eligible</Badge>
             {preview.blocked > 0 && <Badge variant="warning">{preview.blocked} excluded</Badge>}
             <InfoTip label="Segment eligibility" text="Eligibility uses the selected topic, or general updates if you choose no topic. Campaign review checks the template’s topic and consent rules again." />
+            {selected.id && edit && <ResourceSheet title="Edit filters" edit wide>{filtersForm(f, selected)}</ResourceSheet>}
             {selected.id && edit && preview.total > 0 && <a className={buttonVariants({ size: 'sm' })}
-              href={projectPath(p.slug, 'campaigns') + '?segment=' + selected.id}>Use in campaign</a>}
+              href={projectPath(p.slug, 'campaigns') + '?segment=' + selected.id + '&new=1'}>Use in campaign</a>}
             {selected.id && edit && <a download className={secondary} href={csv + '?id=' + selected.id}>Export segment</a>}
           </div>
           {selected.id && <p className={muted}>{filterSummary(f, topics.find(t => t.key === f.topic)?.name)}</p>}
@@ -205,21 +209,27 @@ async function campaignIndex(c: C, p: Product) {
   return DetailPage(c, productNav(p, 'campaigns'), {
     title: 'Campaigns',
     metadata: 'Send a one-time update or compare two template variants.',
-    actions: <a href={projectPath(p.slug, 'segments')} className={secondary}>{canEdit(c) ? 'Manage segments' : 'View segments'}</a>,
+    actions: (
+      <div className={actions}>
+        <a href={projectPath(p.slug, 'segments')} className={secondary}>{canEdit(c) ? 'Manage segments' : 'View segments'}</a>
+        {canEdit(c) && <ResourceSheet title="New campaign" open={Boolean(c.req.query('new'))}>
+          {updates.length ? (
+            <form method="get" action={root + '/new'} className="space-y-4">
+              {selected && <div className={actions}>
+                <input type="hidden" name="segment" value={selected.id} />
+                <Badge>Audience · {selected.name}</Badge>
+                <a className={secondary} href={root + '?new=1'}>Clear audience</a>
+              </div>}
+              <Choices id="template" label="Updates template" help="Choose a template with saved content. The topic determines which subscriptions the campaign checks. Authentication emails cannot be used."
+                options={updates.map(t => [t.key, t.name + ' · ' + (t.topic || 'All updates')])} />
+              <Button type="submit">Continue</Button>
+            </form>
+          ) : <p className={muted}>To start, <a className={link} href={projectPath(p.slug, 'templates') + '?new=1'}>create an updates template</a> with at least one version.</p>}
+        </ResourceSheet>}
+      </div>
+    ),
     children: (
       <>
-        {canEdit(c) && (updates.length ? (
-          <form method="get" action={root + '/new'} className="grid items-end gap-3 p-4 sm:grid-cols-[minmax(0,20rem)_auto] sm:justify-start sm:px-6">
-            {selected && <div className={actions + ' sm:col-span-2'}>
-              <input type="hidden" name="segment" value={selected.id} />
-              <Badge>Audience · {selected.name}</Badge>
-              <a className={secondary} href={root}>Clear audience</a>
-            </div>}
-            <Choices id="template" label="Updates template" help="Choose a template with saved content. The topic determines which subscriptions the campaign checks. Authentication emails cannot be used."
-              options={updates.map(t => [t.key, t.name + ' · ' + (t.topic || 'All updates')])} />
-            <Button type="submit">New campaign</Button>
-          </form>
-        ) : <p className={muted}>To start, <a className={link} href={projectPath(p.slug, 'templates')}>create an updates template</a> with at least one version.</p>)}
         <DataTable label="Campaigns" data={rows.slice(0, 25)} empty="No campaigns yet." columns={[
           { header: 'Campaign', id: 'name', cell: ({ row }) => <a className={link} href={root + '/' + row.original.id}>{row.original.name}</a> },
           { header: 'Audience', accessorKey: 'segment_name' },

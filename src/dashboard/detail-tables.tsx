@@ -100,7 +100,7 @@ export function TopicsTable({ topics, action }: { topics: Topic[]; action: strin
       },
       {
         header: () => <span className="sr-only">Actions</span>, id: 'actions', cell: ({ row: { original: topic } }) => (
-          <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href={`${action}?edit=${encodeURIComponent(topic.key)}#topic-form`} aria-label={`Edit ${topic.name}`}>
+          <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href={`${action}?edit=${encodeURIComponent(topic.key)}`} aria-label={`Edit ${topic.name}`}>
             Edit
           </a>
         ),

@@ -1,5 +1,6 @@
 import { createRoot, hydrateRoot, type Root } from 'react-dom/client';
 import type { ActivityProps } from './activity';
+import { ResourceDialog } from './resource-sheet';
 import { mountSelects } from './mount-selects';
 import { bindPageEditors } from './interactions';
 import { mountInboxPush } from './inbox-push';
@@ -233,6 +234,27 @@ function keepInboxLive(live: HTMLElement, element: HTMLDivElement, refresh: () =
   signal.addEventListener('abort', () => clearInterval(timer));
 }
 
+function mountSheetFields(element: HTMLDivElement, source: HTMLTemplateElement) {
+  element.replaceChildren(document.importNode(source.content, true));
+  const controller = new AbortController();
+  const { signal } = controller;
+  const roots: Root[] = [];
+  bindPageEditors(element, signal);
+  mountSelects(element, roots, signal);
+  const start = element.querySelector<HTMLElement>('[data-flow-start]');
+  if (start?.dataset.flowStart) {
+    const options = JSON.parse(start.dataset.flowStart);
+    void import('./flow-start').then(({ FlowStart }) => {
+      if (signal.aborted) return;
+      roots.push(hydrateRoot(start, <FlowStart {...options} />));
+    });
+  }
+  return () => {
+    controller.abort();
+    queueMicrotask(() => roots.forEach(root => root.unmount()));
+  };
+}
+
 export function mountDashboardPage(element: HTMLDivElement, refresh: () => Promise<void>, navigate: (href: string) => void) {
   const controller = new AbortController();
   const { signal } = controller;
@@ -240,6 +262,19 @@ export function mountDashboardPage(element: HTMLDivElement, refresh: () => Promi
 
   queueMicrotask(() => {
     if (signal.aborted) return;
+    for (const host of element.querySelectorAll<HTMLElement>('[data-resource-sheet]')) {
+      const source = host.querySelector('template');
+      if (!source) continue;
+      const trigger = document.createElement('div');
+      const fallback = host.querySelector('button')!;
+      fallback.replaceWith(trigger);
+      signal.addEventListener('abort', () => trigger.replaceWith(fallback), { once: true });
+      const root = createRoot(trigger);
+      roots.push(root);
+      root.render(<ResourceDialog options={JSON.parse(host.dataset.resourceSheet!)}
+        firstField={body => body.querySelector<HTMLElement>('input:enabled:not([type="hidden"]), [role="combobox"]')}
+        mount={body => mountSheetFields(body, source)} navigate={navigate} />);
+    }
     bindPageEditors(element, signal);
     const builder = element.querySelector<HTMLElement>('[data-email-builder]');
     const source = element.querySelector<HTMLTextAreaElement>('#field-html');
@@ -283,14 +318,6 @@ export function mountDashboardPage(element: HTMLDivElement, refresh: () => Promi
       }).catch((error: unknown) => console.error('Could not load delivery activity', error));
     }
 
-    const start = element.querySelector<HTMLElement>('[data-flow-start]');
-    if (start?.dataset.flowStart) {
-      const options = JSON.parse(start.dataset.flowStart);
-      void import('./flow-start').then(({ FlowStart }) => {
-        if (signal.aborted) return;
-        roots.push(hydrateRoot(start, <FlowStart {...options} />));
-      });
-    }
     const sequenceFlow = element.querySelector<HTMLElement>('[data-sequence-flow]');
     if (sequenceFlow?.dataset.sequenceFlow) {
       const props: SequenceFlowProps = JSON.parse(sequenceFlow.dataset.sequenceFlow);

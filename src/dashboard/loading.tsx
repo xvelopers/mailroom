@@ -147,7 +147,9 @@ function PagePanels({ section, record }: SkeletonProps) {
   if (section === 'settings') {
     return <div className="settings-panels"><Fields /><Fields className="@min-[56rem]/detail:border-l" /></div>;
   }
-  if (section === 'messages' || section === 'domains') return <div className="border-b"><Rows count={8} /></div>;
+  if (!record && ['messages', 'domains', 'templates', 'sequences', 'events', 'topics', 'campaigns', 'segments'].includes(section)) {
+    return <div className="border-b"><Rows count={8} /></div>;
+  }
   return (
     <div className={cn('grid grid-cols-1 border-b', section === 'templates' && record
       ? '@min-[52rem]/detail:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]'

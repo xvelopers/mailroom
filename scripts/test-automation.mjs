@@ -337,6 +337,28 @@ try {
   assert.equal(await sql("SELECT name FROM topics WHERE product_id='one' AND key='course-news'").first('name'), 'New name');
   assert.match(await createResource('topics', { name: 'Other project', topic_id: topic.id }, 'two'), /topics\?err=/);
   console.log('Passed generated keys, duplicates, concurrent creates, custom keys and stable topic edits.');
+
+  const resourceList = async path => {
+    const response = await service.worker.fetch(new Request(env.APP_URL + '/p/one/' + path, {
+      headers: { cookie: 'mr_session=admin', accept: 'application/vnd.mailroom.dashboard+json' },
+    }), env);
+    assert.equal(response.status, 200);
+    const { html } = await response.json();
+    assert.doesNotMatch(html, /data-detail-panes/);
+    assert.match(html, /<header[^>]*>[\s\S]*?data-resource-sheet=[\s\S]*?<template><form[\s\S]*?<\/form><\/template>[\s\S]*?<\/header>/);
+    return html;
+  };
+  for (const [path, name] of Object.entries({
+    templates: 'template', sequences: 'flow', events: 'event', topics: 'topic', segments: 'segment', campaigns: 'campaign',
+  })) {
+    const html = await resourceList(path);
+    assert.ok(html.includes('New ' + name), path);
+  }
+  const editing = await resourceList('topics?edit=course-news');
+  assert.match(editing, /Edit topic/);
+  assert.match(editing, /&quot;open&quot;:true/);
+  assert.ok(editing.includes('name="topic_id" value="' + topic.id + '"'));
+  console.log('Passed full-width resource lists, sheet creation forms and topic editing.');
   const source = [{ id: 'check', condition, then: [{ template: 'welcome', id: 'yes' }], else: [] }, { template: 'reminder', id: 'next' }];
   const root = { path: 'flow', index: 0 }, left = { path: 'flow-0-then', index: 0 }, right = { path: 'flow-0-else', index: 0 };
   assert.equal(service.canMove(source, root, left), false);
