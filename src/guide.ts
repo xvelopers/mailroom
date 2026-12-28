@@ -47,7 +47,7 @@ POST /v1/events
 - **Every event sends \`user.id\`, \`user.email\` and \`user.locale\`**, plus any attributes that changed (attributes are merged, flat, snake_case). \`id\` is required; the first event for a user also needs \`email\`.
 - Events must be **declared** first: \`PUT /v1/event-types/:name { "description": "When the app sends it" }\`. Unknown events are rejected (\`unknown_event\`). Name them \`thing.past_tense\`: \`user.signed_up\`, \`account.connected\`, \`post.scheduled\`.
 - Send \`user.signed_up\` **only after the email is confirmed**.
-- Which events exist is the app's choice: declare the moments that matter for its emails. Put the user's **current state** in attributes (e.g. \`onboarding_state\`) so emails read it when they go out; attribute changes that shouldn't trigger anything can go through \`PUT /v1/contacts/:userId\` instead of an event.
+- Which events exist is the app's choice: declare the moments that matter for its emails. Put the user's **current state** in attributes (e.g. \`onboarding_state\`) so emails read it when they go out; check active contact and segment flows before importing or updating contacts, since these changes can start runs.
 - \`properties\` describe this event. Templates can use them as \`{{ name }}\`. They remain in the event history after the sequence ends, so keep secrets out of them.
 - Send events **in the background** (e.g. \`ctx.waitUntil\`). A slow or down Mailroom must never fail sign-up or any user action.
 - The app never names sequences. Sequences listen for events, so new emails need no app deploy.
@@ -119,13 +119,13 @@ Either way the values are read **when the email goes out**, so keep attributes c
     { "delay": "30m", "template": "welcome", "variant_from": "onboarding_state" },
     { "delay": "2d", "template": "tips-1" } ] }
 \`\`\`
-- Each delay counts from the **previous email** (step 1: from the event). Delays: minutes, \`30m\`, \`2h\`, \`1d\`, \`1w\`.
+- Each delay counts from the preceding step or from enrollment for the first step. Delays: minutes, \`30m\`, \`2h\`, \`1d\`, \`1w\`.
 - One email = a one-step sequence (milestones, alerts).
 - \`entry: "once"\`: a user goes through it one time (onboarding). \`"every_time"\`: each event starts its own run (e.g. one alert per form submission).
 - \`variant_from\`: the step's version is the value of that user attribute when the email goes out. Give the template a "default" variant as the fallback.
 - \`resume_completed: true\`: emails added later also reach people who already finished.
 - To edit steps, send back the step \`id\`s from GET: people in progress keep their place when you insert, remove or reorder.
-- Trigger and exit events must be declared; templates must exist and be updates templates.
+- The dashboard calls sequences **Flows**. Use a declared event name or one built-in trigger in \`trigger_event\`. The built-in values are \`@created\`, \`@updated\`, \`@manual\`, \`@topic:<key>\`, \`@opened:<template>\`, \`@clicked:<template>\`, \`@join:<segment-id>\`, \`@leave:<segment-id>\` and \`@date:<segment-id>:<unix-ms>\`. These reserved values are only for configuration. Declare any exit, wait and goal events. Use existing updates templates.
 
 ### 6. Local development
 In local dev, don't call Mailroom (it sends real email): log the email instead, e.g. print the sign-in link to the console. Numbers in \`data\` are inserted as given; pre-format them for the language if it matters (e.g. Arabic digits).

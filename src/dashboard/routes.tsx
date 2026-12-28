@@ -700,7 +700,7 @@ dash.get('/p/:slug', async (c) => {
           <Card className="section-panel">
             <CardTitle className="text-destructive">Delete project</CardTitle>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Permanently delete {p.name}, including contacts, templates, sequences, messages, uploaded logos and API keys.
+              Permanently delete {p.name}, including contacts, templates, flows, messages, uploaded logos and API keys.
               DNS records, SES identities and Cloudflare routing rules remain at their providers.
             </p>
             <form method="post" action={`/p/${p.slug}/delete`} className="mt-4"
@@ -1217,7 +1217,7 @@ dash.get('/p/:slug/templates/:key', async (c) => {
           <p data-test-hint className="text-xs text-muted-foreground">{current ? 'Sends the saved version to this address.' : 'Save this variant before sending a test.'}</p>
         </DetailBlock>
         {usedIn.length > 0 && (
-          <DetailBlock title="Used in sequences" icon={Workflow}>
+          <DetailBlock title="Used in flows" icon={Workflow}>
             <ul className="space-y-2">
               {usedIn.map((s) => <li key={s.key}><a className={inlineLink} href={`/p/${p.slug}/sequences/${s.key}`}>{s.name}</a></li>)}
             </ul>
@@ -1399,60 +1399,66 @@ dash.post('/p/:slug/templates/:key/test', async (c) => {
 
 import { stepTree, type StepInput } from '../lib/automation';
 import { sequenceGoal } from '../services/sequences';
+import { enrollManually } from '../services/flow-triggers';
+import { listSegments } from '../services/segments';
+import { triggerName, type FlowOptions } from '../lib/flow-trigger';
+import { FlowStart, type FlowStartProps } from './flow-start';
+
+async function flowOptions(c: C, id: string): Promise<FlowOptions> {
+  const [events, templates, segments, topics] = await Promise.all([
+    listEventTypes(c.env, id), listTemplates(c.env, id), listSegments(c.env, id), listTopics(c.env, id),
+  ]);
+  return {
+    events: events.map(e => e.name),
+    templates: templates.filter(t => t.stream === 'updates' && t.variant_list).map(({ key, name, variant_list }) => ({ key, name, variants: variant_list })),
+    segments: segments.map(({ id, name }) => ({ id, name })),
+    topics: topics.map(({ key, name }) => ({ key, name })),
+  };
+}
+
+function TriggerPicker(props: FlowStartProps) {
+  return <div data-flow-start={JSON.stringify(props)}><FlowStart {...props} /></div>;
+}
+
+async function submittedTrigger(c: C, productId: string, f: Awaited<ReturnType<typeof form>>) {
+  const trigger = str(f.trigger_event).trim();
+  if (f.declare_event !== undefined) {
+    if (!trigger || trigger !== str(f.declare_event).trim()) throw new HttpError(400, 'Enter a matching event name.');
+    await upsertEventType(c.env, productId, trigger, {});
+  }
+  return trigger;
+}
 
 dash.get('/p/:slug/sequences', async (c) => {
   const p = await requirePageProject(c, c.req.param('slug'));
-  const rows = await listSequences(c.env, p.id);
-  const events = await listEventTypes(c.env, p.id);
+  const [rows, options] = await Promise.all([listSequences(c.env, p.id), flowOptions(c, p.id)]);
   return DetailPage(c, productNav(p, 'sequences'), {
-    title: 'Sequences',
-    metadata: <><Badge>{rows.length} {rows.length === 1 ? 'sequence' : 'sequences'}</Badge><span>Send emails, branch on customer data, and wait for events.</span></>,
-    actions: <DetailJumpLink href="#new-sequence">New sequence</DetailJumpLink>,
-    sidebarLabel: 'New sequence',
+    title: 'Flows',
+    metadata: <><Badge>{rows.length} {rows.length === 1 ? 'flow' : 'flows'}</Badge><span>Send emails, branch on customer data, and wait for events.</span></>,
+    actions: <DetailJumpLink href="#new-sequence">New flow</DetailJumpLink>,
+    sidebarLabel: 'New flow',
     sidebar: (
-      <DetailBlock title="New sequence" id="new-sequence" icon={Workflow}>
+      <DetailBlock title="New flow" id="new-sequence" icon={Workflow}>
         <form method="post" action={`/p/${p.slug}/sequences`} className="space-y-4">
-          <p className="text-sm text-muted-foreground">New sequences start paused. Add your steps and save before activating.</p>
-          <Field>
-            <FieldLabel htmlFor="field-key" help="A unique identifier for this sequence in the API. Start with a letter or number. You can also use dots, dashes and underscores.">Key</FieldLabel>
-            <Input id="field-key" name="key" placeholder="onboarding" required maxLength={100} pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]*" />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="field-name" help="The name your team sees in the dashboard. Leave it blank to use the key.">Name (optional)</FieldLabel>
-            <Input id="field-name" name="name" placeholder="Onboarding" />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="field-trigger_event" help="Choose the event your app reports when a contact should enter. Only events received while the sequence is active can start a run.">Starts on event</FieldLabel>
-            <FormSelect id="field-trigger_event" name="trigger_event" required>
-              <option value="">Choose a declared event…</option>
-              {events.map((e) => (
-                <option key={e.name} value={e.name}>{e.name}</option>
-              ))}
-            </FormSelect>
-            {events.length === 0 && (
-              <div className="text-xs leading-relaxed text-muted-foreground">
-                <a className={inlineLink} href={`/p/${p.slug}/events`}>Declare an event</a> first.
-              </div>
-            )}
-          </Field>
-          <Button type="submit" disabled={events.length === 0}>Create sequence</Button>
+          <p className="text-sm text-muted-foreground">New flows start paused. Review the steps before activating.</p>
+          <TriggerPicker options={options} project={`/p/${p.slug}`} />
         </form>
       </DetailBlock>
     ),
     children: (
       <Card className="table-panel">
         {rows.length === 0 ? (
-          <div className="px-4 py-10 text-center text-sm text-muted-foreground">No sequences yet.</div>
+          <div className="px-4 py-10 text-center text-sm text-muted-foreground">No flows yet.</div>
         ) : (
           <Table className="stacked-table">
             <TableHeader>
               <TableRow>
-                <TableHead>Sequence</TableHead>
+                <TableHead>Flow</TableHead>
                 <TableHead>Starts on</TableHead>
                 <TableHead>Emails <InfoTip label="Emails" text="Total email steps across all paths. A contact receives only the emails on their path." /></TableHead>
-                <TableHead>In progress <InfoTip label="In progress" text="Runs that have not completed or exited. This includes runs on hold while the sequence is paused." /></TableHead>
+                <TableHead>In progress <InfoTip label="In progress" text="Runs that have not completed or exited. This includes runs on hold while the flow is paused." /></TableHead>
                 <TableHead>Goal <InfoTip label="Goal" text="The event that counts as a conversion within 30 days of starting a run." /></TableHead>
-                <TableHead>Status <InfoTip label="Status" text="Active sequences can enroll contacts and send email. Paused sequences keep existing progress." /></TableHead>
+                <TableHead>Status <InfoTip label="Status" text="Active flows can enroll contacts and send email. Paused flows keep existing progress." /></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1465,7 +1471,7 @@ dash.get('/p/:slug/sequences', async (c) => {
                     <div className="font-mono text-xs leading-relaxed text-muted-foreground">{s.key}</div>
                   </TableCell>
                   <TableCell data-label="Starts on" className="font-mono text-xs leading-relaxed wrap-anywhere">
-                    {s.trigger_event}
+                    {triggerName(s.trigger_event, options)}
                     <div className="text-muted-foreground">{s.entry === 'every_time' ? 'every time' : s.allow_reenroll ? 'one run at a time' : 'once per contact'}</div>
                   </TableCell>
                   <TableCell data-label="Emails">{s.step_count}</TableCell>
@@ -1489,9 +1495,15 @@ dash.post('/p/:slug/sequences', async (c) => {
   const f = await form(c);
   const key = str(f.key).trim();
   try {
-    if (await getSequence(c.env, p.id, key)) throw new HttpError(409, `Sequence "${key}" already exists`);
-    await upsertSequence(c.env, p, key, { name: str(f.name) || key, trigger_event: str(f.trigger_event).trim(), status: 'paused', steps: [] });
-    return go(c, `/p/${p.slug}/sequences/${key}`, { ok: 'Created (paused). Add steps, then activate.' });
+    if (await getSequence(c.env, p.id, key)) throw new HttpError(409, `Flow "${key}" already exists`);
+    const preset = str(f.preset) || 'blank';
+    const first = { template: str(f.mail) };
+    const steps: StepInput[] = preset === 'welcome' ? [first]
+      : preset === 'followup' ? [first, { template: str(f.second), delay: '2d' }]
+      : preset === 'reminder' ? [{ wait_for: { event: str(f.watch), timeout: '1d' }, then: [], else: [first] }]
+      : [];
+    await upsertSequence(c.env, p, key, { name: str(f.name) || key, trigger_event: await submittedTrigger(c, p.id, f), status: 'paused', steps });
+    return go(c, `/p/${p.slug}/sequences/${key}`, { ok: 'Flow created and paused. Review the steps before activating.' });
   } catch (e) {
     return go(c, `/p/${p.slug}/sequences`, { err: (e as Error).message });
   }
@@ -1500,11 +1512,11 @@ dash.post('/p/:slug/sequences', async (c) => {
 dash.get('/p/:slug/sequences/:key', async (c) => {
   const p = await requirePageProject(c, c.req.param('slug'));
   const s = await requireSequence(c.env, p.id, c.req.param('key'));
-  const [steps, templates, stats, events, goal, decisions] = await Promise.all([
-    listSteps(c.env, s.id), listTemplates(c.env, p.id), sequenceStats(c.env, s.id), listEventTypes(c.env, p.id), sequenceGoal(c.env, s),
-    c.env.DB.prepare(`SELECT j.key id, j.value path, count(*) n FROM enrollments e, json_each(e.progress) j
-      WHERE e.sequence_id=? AND j.value IN ('then','else') GROUP BY j.key, j.value`)
-      .bind(s.id).all<{ id: string; path: string; n: number }>(),
+  const [steps, options, stats, goal, decisions] = await Promise.all([
+    listSteps(c.env, s.id), flowOptions(c, p.id), sequenceStats(c.env, s.id), sequenceGoal(c.env, s),
+    c.env.DB.prepare(`SELECT j.key id, j.value path, count(*) n, count(CASE WHEN e.goal_event=? THEN e.converted_at END) conversions FROM enrollments e, json_each(e.progress) j
+      WHERE e.sequence_id=? GROUP BY j.key, j.value`)
+      .bind(s.goal_event ?? null, s.id).all<{ id: string; path: string; n: number; conversions: number }>(),
   ]);
   const perStep = new Map(
     (
@@ -1530,22 +1542,26 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
   const flow: SequenceFlowProps = {
     action: base,
     revision: s.updated_at,
-    events: events.map((e) => e.name),
+    options,
+    events: options.events,
+    enrolled: stats.active + stats.completed + stats.exited,
+    converted: goal?.converted,
+    active: s.status === 'active',
+    stepsReached: Object.fromEntries([...new Set(decisions.results.map(d => d.id))].map(id => {
+      const row = decisions.results.filter(d => d.id === id);
+      return [id, { reached: row.reduce((sum, d) => sum + d.n, 0), converted: row.reduce((sum, d) => sum + d.conversions, 0) }];
+    })),
     templatesUrl: projectPath(p.slug, 'templates'),
     trigger: s.trigger_event,
     exitEvents: parseJson<string[]>(s.exit_events, []),
-    templates: templates.filter((template) => template.stream === 'updates').map((template) => ({
-      key: template.key,
-      name: template.name,
-      variants: template.variant_list,
-    })),
+    templates: options.templates,
     steps: stepTree(steps),
     sent: Object.fromEntries(perStep),
     outcomes: Object.fromEntries(decisions.results.map(({ id, path, n }) => [id + '/' + path, n])),
   };
   return DetailPage(c, productNav(p, 'sequences'), {
     title: s.name,
-    back: { href: projectPath(p.slug, 'sequences'), label: 'Back to sequences' },
+    back: { href: projectPath(p.slug, 'sequences'), label: 'Back to flows' },
     metadata: (
       <>
         <code>{s.key}</code>
@@ -1557,50 +1573,44 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
     jump: <DetailJumpLink href="#sequence-settings">Settings</DetailJumpLink>,
     actions: (
       <>
-        <form method="post" action={`${base}/status`}>
+        <form method="post" data-flow-status="" action={`${base}/status`}>
           <input type="hidden" name="status" defaultValue={s.status === 'active' ? 'paused' : 'active'} />
           <Button type="submit" variant="outline" size="sm" disabled={s.status === 'paused' && !steps.some((step) => step.template_key)}>{s.status === 'active' ? 'Pause' : 'Activate'}</Button>
         </form>
-        <Button type="submit" size="sm" form="seq-form">Save sequence</Button>
+        <Button type="submit" size="sm" form="seq-form">Save flow</Button>
         <InfoTip label="Saving and activation" text="Save before activating. Pausing stops new runs and sends. Wait deadlines keep running and stop events still apply." />
       </>
     ),
-    sidebarLabel: 'Sequence settings and enrollment',
+    sidebarLabel: 'Flow settings and enrollment',
     sidebar: (
       <>
-        <DetailBlock title="Sequence settings" id="sequence-settings" icon={SlidersHorizontal}>
+        <DetailBlock title="Flow settings" id="sequence-settings" icon={SlidersHorizontal}>
           <div className="grid gap-3">
             <Field>
-              <FieldLabel htmlFor="sequence-name" help="Rename the sequence in the dashboard. Its identifier and existing runs stay the same.">Name</FieldLabel>
+              <FieldLabel htmlFor="sequence-name" help="Rename the flow in the dashboard. Its identifier and existing runs stay the same.">Name</FieldLabel>
               <Input id="sequence-name" form="seq-form" name="name" defaultValue={s.name} />
             </Field>
-            <Field>
-              <FieldLabel htmlFor="sequence-trigger" help="This event starts a new run for eligible contacts. Changing it only affects future enrollments.">Starts on event</FieldLabel>
-              <FormSelect id="sequence-trigger" form="seq-form" name="trigger_event" required defaultValue={s.trigger_event}>
-                {!events.some((event) => event.name === s.trigger_event) && <option value={s.trigger_event}>{s.trigger_event}</option>}
-                {events.map((event) => <option key={event.name} value={event.name}>{event.name}</option>)}
-              </FormSelect>
-            </Field>
+            <TriggerPicker options={options} project={`/p/${p.slug}`} current={s.trigger_event} />
             <Field>
               <FieldLabel htmlFor="sequence-exits" help="Any listed event ends this contact’s current runs, even while paused. A stop event cannot also be a wait step.">Stops on events</FieldLabel>
               <Input id="sequence-exits" form="seq-form" name="exit_events" defaultValue={flow.exitEvents.join(', ')}
                 placeholder="user.upgraded" list="sequence-events" aria-describedby="sequence-exits-hint" />
               <span id="sequence-exits-hint" className="text-xs text-muted-foreground">Separate declared events with commas.</span>
-              <datalist id="sequence-events">{events.map((event) => <option key={event.name} value={event.name} />)}</datalist>
+              <datalist id="sequence-events">{options.events.map(event => <option key={event} value={event} />)}</datalist>
             </Field>
             <Field>
               <FieldLabel htmlFor="sequence-goal" help="Each run keeps the goal it started with. The same event can count for several qualifying runs, even after the last email.">Conversion goal</FieldLabel>
               <FormSelect id="sequence-goal" form="seq-form" name="goal_event" defaultValue={s.goal_event ?? ''}>
                 <option value="">No goal</option>
-                {events.map((event) => <option key={event.name} value={event.name}>{event.name}</option>)}
+                {options.events.map(event => <option key={event} value={event}>{event}</option>)}
               </FormSelect>
-              <span className="text-xs text-muted-foreground">Track one conversion per new enrollment within 30 days. Add the event to stop events to end the sequence too.</span>
+              <span className="text-xs text-muted-foreground">Track one conversion per new enrollment within 30 days. Add the event to stop events to end the flow too.</span>
             </Field>
             <Field>
               <FieldLabel htmlFor="sequence-entry" help="Once keeps one run per contact unless you allow a restart. Every time starts a separate run for each event, so emails can overlap.">Runs</FieldLabel>
               <FormSelect id="sequence-entry" form="seq-form" name="entry" defaultValue={s.entry}>
                 <option value="once">Once per contact</option>
-                <option value="every_time">Every time the event happens</option>
+                <option value="every_time">Every time the trigger fires</option>
               </FormSelect>
             </Field>
             <Field>
@@ -1613,6 +1623,14 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
             </Field>
           </div>
         </DetailBlock>
+        {s.trigger_event === '@manual' && <DetailBlock title="Enroll a contact" icon={Users} help="Only an existing contact can enter. The saved flow and subscription rules apply.">
+          {s.status === 'active' ? (
+            <form method="post" action={base + '/enroll'} className="grid gap-3" data-confirm="Enroll this contact in the live flow? This can send real emails.">
+              <Input type="email" name="email" aria-label="Contact email" placeholder="Contact email" required />
+              <Button type="submit" variant="outline">Enroll contact</Button>
+            </form>
+          ) : <p className="text-xs text-muted-foreground">Activate this flow to enroll contacts manually.</p>}
+        </DetailBlock>}
         <DetailBlock title="Enrollment" icon={Users}>
           <dl className="divide-y text-sm">
             <div className="flex flex-wrap items-center gap-2 justify-between py-1.5"><dt>In progress <InfoTip label="In progress" text="Runs still waiting for a step, including those on hold during a pause." /></dt><dd className="font-semibold tabular-nums">{stats.active}</dd></div>
@@ -1653,15 +1671,15 @@ dash.post('/p/:slug/sequences/:key', async (c) => {
   const after = str(f.after);
   return act(c, `/p/${p.slug}/sequences/${s.key}`, async () => {
     if (f.revision && Number(str(f.revision)) !== s.updated_at) {
-      throw new HttpError(409, 'This sequence changed in another tab. Reload and review the current steps before saving.');
+      throw new HttpError(409, 'This flow changed in another tab. Reload and review the current steps before saving.');
     }
     const steps = f.flow_steps === undefined
       ? tpls.map((t, i) => ({ id: ids[i] || undefined, delay: delays[i] || '0', template: t, variant_from: vfs[i] || null }))
       : parseJson<StepInput[] | null>(str(f.flow_steps), null);
-    if (!Array.isArray(steps)) throw new HttpError(400, 'Could not read the sequence steps. Reload and try again.');
+    if (!Array.isArray(steps)) throw new HttpError(400, 'Could not read the flow steps. Reload and try again.');
     await upsertSequence(c.env, p, s.key, {
       name: str(f.name),
-      trigger_event: str(f.trigger_event).trim(),
+      trigger_event: await submittedTrigger(c, p.id, f),
       exit_events: str(f.exit_events).split(',').map((x) => x.trim()).filter(Boolean),
       entry: str(f.entry) === 'every_time' ? 'every_time' : 'once',
       allow_reenroll: after === 'reenroll',
@@ -1672,6 +1690,16 @@ dash.post('/p/:slug/sequences/:key', async (c) => {
   });
 });
 
+dash.post('/p/:slug/sequences/:key/enroll', async (c) => {
+  const p = await requireProduct(c.env, c.req.param('slug'));
+  const s = await requireSequence(c.env, p.id, c.req.param('key'));
+  const f = await form(c);
+  return act(c, `/p/${p.slug}/sequences/${s.key}`, async () => {
+    await enrollManually(c.env, p.id, s.id, str(f.email));
+    return 'Contact enrolled.';
+  });
+});
+
 dash.post('/p/:slug/sequences/:key/status', async (c) => {
   const p = await requireProduct(c.env, c.req.param('slug'));
   const s = await requireSequence(c.env, p.id, c.req.param('key'));
@@ -1679,7 +1707,7 @@ dash.post('/p/:slug/sequences/:key/status', async (c) => {
   const status = str(f.status) === 'active' ? 'active' : 'paused';
   return act(c, `/p/${p.slug}/sequences/${s.key}`, async () => {
     await upsertSequence(c.env, p, s.key, { status });
-    return status === 'active' ? 'Sequence is live.' : 'Paused. Nobody gets emails until you activate it again.';
+    return status === 'active' ? 'Flow is live.' : 'Paused. Nobody gets emails until you activate it again.';
   });
 });
 
@@ -1693,7 +1721,7 @@ dash.get('/p/:slug/events', async (c) => {
   const rows = await Promise.all(events.map(async (event) => ({ ...event, ...await sequencesUsing(c.env, p.id, event.name) })));
   return DetailPage(c, productNav(p, 'events'), {
     title: 'Events',
-    metadata: <><Badge>{events.length} declared</Badge><span>Declare the events {p.name} reports and the events that start or stop sequences.</span></>,
+    metadata: <><Badge>{events.length} declared</Badge><span>Declare the events {p.name} reports and the events that start or stop flows.</span></>,
     actions: <DetailJumpLink href="#declare-event">Declare event</DetailJumpLink>,
     sidebarLabel: 'Declare an event',
     sidebar: (

@@ -9,6 +9,8 @@ type Props = {
   required?: boolean;
   disabled?: boolean;
   autoFocus?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   'aria-label'?: string;
   value?: string;
   defaultValue?: string;

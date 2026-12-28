@@ -67,7 +67,7 @@ export async function saveSegment(env: Env, pid: string, id: string, name: strin
 }
 
 // Only fixed SQL fragments are interpolated. The same criteria run at preview and dispatch.
-export function segmentQuery(p: Product, f: Filters, at = now()) {
+export function segmentQuery(p: Pick<Product, 'id' | 'default_locale'>, f: Filters, at = now()) {
   const conditions = ['c.product_id=?'];
   const args: (string | number)[] = [p.id];
   const since = f.days ? at - f.days * 86_400_000 : 0;

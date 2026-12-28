@@ -149,11 +149,11 @@ const TOOLS: Tool[] = [
   { name: 'get_sequence', description: 'One sequence with its steps (and step ids) and enrollment counts.', input: { key: str('sequence key') }, required: ['key'], call: (a) => ({ method: 'GET', path: `/sequences/${enc(a.key)}` }) },
   {
     name: 'put_sequence',
-    description: 'Create or update a sequence. Steps replace the list: send back existing step ids to keep people\'s progress. Delays count from the previous email.',
+    description: 'Create or update a sequence. Steps replace the list: send back existing step ids to keep people\'s progress. Delays count from enrollment or the preceding step.',
     input: {
       key: str('kebab-case key'),
       name: str('display name'),
-      trigger_event: str('declared event that starts it'),
+      trigger_event: str('Declared event name or built-in flow trigger (@created, @updated, @manual, @topic:<key>, @opened:<template>, @clicked:<template>, @join:<segment-id>, @leave:<segment-id>, @date:<segment-id>:<unix-ms>)'),
       exit_events: arr('declared events that stop it', { type: 'string' }),
       goal_event: str('Declared event measuring conversions within 30 days of enrollment'),
       entry: { type: 'string', enum: ['once', 'every_time'] },

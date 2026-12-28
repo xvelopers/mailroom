@@ -9,6 +9,7 @@ import { dash } from './dashboard/routes';
 import { mcp } from './routes/mcp';
 import { publicIntro } from './guide';
 import { refreshPendingIdentities, retryProjectCleanup } from './services/products';
+import { checkFlowSegments } from './services/flow-triggers';
 import { processDue } from './services/sequences';
 import { processCampaigns } from './services/campaigns';
 import { processWebhooks } from './services/integrations';
@@ -92,6 +93,7 @@ export default {
     ctx.waitUntil(retryProjectCleanup(env));
     ctx.waitUntil(cleanupIdempotency(env));
     ctx.waitUntil(processCampaigns(env));
+    ctx.waitUntil(checkFlowSegments(env));
     ctx.waitUntil(processWebhooks(env));
     ctx.waitUntil(
       (async () => {

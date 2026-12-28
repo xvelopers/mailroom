@@ -5,6 +5,7 @@ import { upsertContact, type ContactInput } from './contacts';
 import { getProductById } from './products';
 import { sendEmail } from './send';
 import { getTemplate } from './templates';
+import { resetScan, validateSource } from './flow-triggers';
 import { recordReceived, requireDeclared } from './events';
 
 export type { StepInput } from '../lib/automation';
@@ -93,8 +94,9 @@ export async function upsertSequence(env: Env, product: Product, key: string, in
   assertKey(key, 'sequence key');
   const existing = await getSequence(env, product.id, key);
   const trigger = input.trigger_event ?? existing?.trigger_event;
-  if (!trigger) throw new HttpError(400, 'trigger_event is required (e.g. "user.signed_up")', 'trigger_required');
-  assertKey(trigger, 'trigger_event');
+  if (typeof trigger !== 'string' || !trigger) throw new HttpError(400, 'trigger_event is required (e.g. "user.signed_up")', 'trigger_required');
+  const builtIn = trigger.startsWith('@');
+  if (!builtIn) assertKey(trigger, 'trigger_event');
   const exits = input.exit_events ?? parseJson<string[]>(existing?.exit_events, []);
   if (!Array.isArray(exits)) throw new HttpError(400, 'Exit events must be a list.', 'invalid_sequence');
   exits.forEach((e) => assertKey(e, 'exit event'));
@@ -111,7 +113,13 @@ export async function upsertSequence(env: Env, product: Product, key: string, in
   if (waits.some((name) => exits.includes(name))) {
     throw new HttpError(400, 'A wait event cannot also stop the sequence.', 'invalid_step');
   }
-  await requireDeclared(env, product.id, [trigger, ...exits, ...waits, ...(goal ? [goal] : [])], `Sequence "${key}"`);
+  const reset = existing?.trigger_event !== trigger || status !== existing?.status;
+  const source = builtIn && (status === 'active' || !existing || existing.trigger_event !== trigger)
+    ? await validateSource(env, product, trigger, reset && status === 'active') : undefined;
+  if (builtIn && status === 'active' && !(steps ?? current).some(step => step.template_key)) {
+    throw new HttpError(400, 'Add an email before activating this flow.');
+  }
+  await requireDeclared(env, product.id, [...(builtIn ? [] : [trigger]), ...exits, ...waits, ...(goal ? [goal] : [])], `Sequence "${key}"`);
   if (steps) {
     for (const template of new Set(steps.map((step) => step.template_key).filter(Boolean))) {
       const tpl = await getTemplate(env, product.id, template);
@@ -151,6 +159,9 @@ export async function upsertSequence(env: Env, product: Product, key: string, in
     for (const prior of current) if (!keep.has(prior.id)) {
       statements.push(env.DB.prepare('DELETE FROM sequence_steps WHERE id=? AND sequence_id=?').bind(prior.id, id));
     }
+  }
+  if (reset && (builtIn || existing?.trigger_event.startsWith('@'))) {
+    statements.push(...resetScan(env, product, id, t, status === 'active' ? source : undefined));
   }
   await env.DB.batch(statements);
   if (existing && (steps || (input.resume_completed && !existing.resume_completed))) {

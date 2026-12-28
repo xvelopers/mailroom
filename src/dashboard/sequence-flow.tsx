@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, Check, ChevronDown, Clock3, GitBranch, Mail, Plus, Workflow, Zap } from 'lucide-react';
+import { useEffect, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from 'react';
+import { Copy, List, Play, Redo2, Undo2, ArrowDown, ArrowUp, Check, ChevronDown, Clock3, GitBranch, Mail, Plus, Workflow, Zap } from 'lucide-react';
 import { cn } from 'cn';
 import { maxBranchDepth, operators, type StepInput } from '../lib/automation';
 import { formatDelay, parseDelay } from '../lib/util';
@@ -10,9 +10,28 @@ import { Card, CardTitle } from './ui/card';
 import { InfoTip } from './ui/info-tip';
 import { AutomationEditor, type StepKind } from './automation-editor';
 
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from './ui/sheet';
+import { triggerName, type FlowOptions } from '../lib/flow-trigger';
+import { canMove, depth, duplicateStep, slotKey, spliceTree, stepsAt, type Slot } from './flow-tree';
+import { FlowTest } from './flow-test';
+
+export type FlowCanvasProps = {
+  flow: SequenceFlowProps;
+  steps: StepInput[];
+  title: string;
+  onEdit: (slot: Slot, button: HTMLElement, step?: StepInput) => void;
+  onDuplicate: (slot: Slot) => void;
+  onMove: (from: Slot, to: Slot) => void;
+};
+
 export type ObserveSequenceSettings = (update: (trigger: string, exits: string) => void) => () => void;
 
 export type SequenceFlowProps = {
+  options: FlowOptions;
+  active: boolean;
+  enrolled: number;
+  converted?: number;
+  stepsReached: Record<string, { reached: number; converted: number }>;
   action: string;
   revision: number;
   templatesUrl: string;
@@ -38,18 +57,43 @@ function conflictingWait(steps: StepInput[], exits: string[]): string | undefine
   }
 }
 
-function stepTitle(step: StepInput, template?: string) {
+export function stepTitle(step: StepInput, template?: string) {
   if (step.wait_for) return `Wait for ${step.wait_for.event} · up to ${formatDelay(parseDelay(step.wait_for.timeout))}`;
   if (!step.condition) return template || step.template;
   const { source, field, operator, value } = step.condition;
   return `If ${source === 'event' ? 'event' : 'contact'}.${field} ${operators[operator]}${value == null ? '' : ' ' + value}`;
 }
 
-type Editor = { key: string; kind: StepKind };
+type Editor = { key: string; kind: StepKind; slot?: Slot; step?: StepInput };
 type FocusTarget = HTMLElement & { focus?: () => void };
 
-export function SequenceFlow(props: SequenceFlowProps & { observeSettings?: ObserveSequenceSettings }) {
-  const [steps, setSteps] = useState(props.steps);
+export function SequenceFlow(props: SequenceFlowProps & {
+  observeSettings?: ObserveSequenceSettings;
+  Canvas?: ComponentType<FlowCanvasProps>;
+  desktop?: () => boolean;
+}) {
+  const [ready, setReady] = useState(false);
+  const Canvas = ready ? props.Canvas : undefined;
+  const [view, setView] = useState<'list' | 'canvas'>('list');
+  const [testing, setTesting] = useState(false);
+  const [history, update] = useState({ items: [props.steps], index: 0 });
+  const steps = history.items[history.index];
+  function setSteps(items: StepInput[]) {
+    const stack = [...history.items.slice(0, history.index + 1), items].slice(-60);
+    update({ items: stack, index: stack.length - 1 });
+    setError('');
+  }
+  useEffect(() => {
+    setReady(true);
+    if (props.Canvas && props.desktop?.()) setView('canvas');
+  }, [props.Canvas, props.desktop]);
+  function duplicate(slot: Slot) {
+    const step = stepsAt(steps, slot.path)[slot.index];
+    setSteps(spliceTree(steps, undefined, { ...slot, index: slot.index + 1 }, duplicateStep(step)));
+  }
+  function move(from: Slot, to: Slot) {
+    if (canMove(steps, from, to)) setSteps(spliceTree(steps, from, to, stepsAt(steps, from.path)[from.index]));
+  }
   const [trigger, setTrigger] = useState(props.trigger);
   const [exits, setExits] = useState(props.exitEvents.join(', '));
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -59,6 +103,7 @@ export function SequenceFlow(props: SequenceFlowProps & { observeSettings?: Obse
   const templates = new Map(props.templates.map((template) => [template.key, template]));
   const exitEvents = exits.split(',').map((event) => event.trim()).filter(Boolean);
   const count = emailCount(steps);
+  const title = triggerName(trigger, props.options);
   const conflict = conflictingWait(steps, exitEvents);
 
   useEffect(() => props.observeSettings?.((trigger, exits) => {
@@ -86,9 +131,15 @@ export function SequenceFlow(props: SequenceFlowProps & { observeSettings?: Obse
   }
 
   function validate(event: FormEvent<HTMLFormElement>) {
+    const field = (event.currentTarget as unknown as { elements: { namedItem(key: string): { dataset?: { incomplete?: string } } | null } }).elements.namedItem('trigger_event');
+    if (field?.dataset?.incomplete || !trigger) {
+      event.preventDefault();
+      setError('Complete the start trigger in Flow settings.');
+      return;
+    }
     if (editor || conflict) {
       event.preventDefault();
-      if (editor) setError('Finish or cancel the open step before saving the sequence.');
+      if (editor) setError('Finish or cancel the open step before saving the flow.');
       flow.current?.focus?.();
     }
   }
@@ -161,6 +212,8 @@ export function SequenceFlow(props: SequenceFlowProps & { observeSettings?: Obse
                       <ChevronDown className={cn('text-muted-foreground', expanded && 'rotate-180')} aria-hidden="true" />
                     </Button>
                     <div className="flex">
+                      <Button type="button" variant="ghost" size="icon-sm" disabled={!!editor}
+                        aria-label={`Duplicate ${kind} ${name}`} title="Duplicate step" onClick={() => duplicate({ path, index })}><Copy /></Button>
                       <Button type="button" variant="ghost" size="icon-sm" disabled={!!editor || !index}
                         aria-label={`Move ${kind} ${name} up`} title="Move up" onClick={() => modify(index - 1, 2, step, items[index - 1])}><ArrowUp /></Button>
                       <Button type="button" variant="ghost" size="icon-sm" disabled={!!editor || index === items.length - 1}
@@ -206,25 +259,38 @@ export function SequenceFlow(props: SequenceFlowProps & { observeSettings?: Obse
     );
   }
 
+  const slot = editor?.slot;
+  const canvas = view === 'canvas' && Canvas;
   return (
-    <form method="post" action={props.action} id="seq-form" onSubmit={validate}>
+    <form method="post" action={props.action} id="seq-form" onSubmit={validate} data-unsaved={steps !== props.steps || !!editor || undefined}>
       <input type="hidden" name="flow_steps" value={JSON.stringify(steps)} />
       <input type="hidden" name="revision" value={props.revision} />
       <div ref={flow} tabIndex={-1} className="min-w-0 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle id="sequence-flow-title" icon={Workflow} className="mb-0">Sequence flow
-            <InfoTip label="Editing a sequence" text="Saving updates the remaining steps for current runs. Completed steps and previous path choices stay in place. Moving or removing a decision also affects both paths." />
+          <CardTitle id="sequence-flow-title" icon={Workflow} className="mb-0">Flow builder
+            <InfoTip label="Editing a flow" text="Saving updates the remaining steps for current runs. Completed steps and previous path choices stay in place. Moving or removing a decision also affects both paths." />
           </CardTitle>
           <div className="flex items-center gap-1">
-            <Badge>{count} {count === 1 ? 'email' : 'emails'}</Badge>
-            <InfoTip label="Sequence counts" text="The total includes emails on all paths. Each run follows one path per decision. Path counts include all runs that chose that path." />
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="Undo step change" title="Undo"
+              disabled={!!editor || !history.index} onClick={() => update({ ...history, index: history.index - 1 })}><Undo2 /></Button>
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="Redo step change" title="Redo"
+              disabled={!!editor || history.index === history.items.length - 1} onClick={() => update({ ...history, index: history.index + 1 })}><Redo2 /></Button>
+            {Canvas && <div role="group" aria-label="Flow view" className="flex rounded-lg border p-0.5">
+              <Button type="button" disabled={!!editor} size="xs" variant={canvas ? 'secondary' : 'ghost'} aria-pressed={!!canvas} onClick={() => setView('canvas')}><Workflow /> Canvas</Button>
+              <Button type="button" disabled={!!editor} size="xs" variant={canvas ? 'ghost' : 'secondary'} aria-pressed={!canvas} onClick={() => setView('list')}><List /> List</Button>
+            </div>}
+            <Button type="button" variant="outline" size="sm" disabled={!!editor || !steps.length} onClick={() => setTesting(true)}><Play /> Test</Button>
           </div>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+            <Badge>{count} {count === 1 ? 'email' : 'emails'}</Badge>
+            <InfoTip label="Flow counts" text="The total includes emails on all paths. Each run follows one path per decision. Conversions count runs that reached the step and met the current goal. Several steps can share one conversion." />
         <p className="text-xs text-muted-foreground" role="status">
-          {steps !== props.steps ? 'Unsaved changes. Choose Save sequence to keep your edits.'
+          {steps !== props.steps ? 'Unsaved changes. Choose Save flow to keep your edits.'
             : count === 0 ? 'Add and save at least one email before activating.'
-            : 'Select a step to edit it. Use the arrows to move it with its delay.'}
+            : canvas ? 'Select a step to edit it. Drag the grip to a + to move it.' : 'Select a step to edit it. Use the arrows to reorder.'}
         </p>
+        </div>
         {error && <Alert className="text-destructive">{error}</Alert>}
         {conflict && <Alert className="text-destructive wrap-anywhere">Remove {conflict} from stop events or change its wait step before saving.</Alert>}
         {!templates.size && <p className="text-sm text-muted-foreground">Create an <a className="underline" href={props.templatesUrl}>updates template</a> to add emails.</p>}
@@ -234,9 +300,32 @@ export function SequenceFlow(props: SequenceFlowProps & { observeSettings?: Obse
             {exitEvents.map((event, index) => <code key={index} className="wrap-anywhere">{event}</code>)}
           </Alert>
         )}
-        <div className="flex flex-wrap items-center gap-2"><Zap className="size-4" /> Starts on <code className="wrap-anywhere">{trigger}</code></div>
-        {lane(steps, setSteps)}
-        <div className="flex items-center gap-2 text-sm"><Check className="size-4" /> Sequence ends</div>
+        {canvas ? <Canvas flow={props} steps={steps} title={title} onMove={move} onDuplicate={duplicate}
+          onEdit={(slot, button, step) => {
+            opener.current = button;
+            setError('');
+            const kind = step?.wait_for ? 'wait' : step?.condition || (!step && !props.templates.length && depth(slot.path) < maxBranchDepth) ? 'condition' : 'email';
+            setEditor({ key: slotKey(slot), kind, slot, step });
+          }} /> : <>
+          <div className="flex flex-wrap items-center gap-2"><Zap className="size-4" /> Starts on <span className="wrap-anywhere">{title}</span></div>
+          {lane(steps, setSteps)}
+          <div className="flex items-center gap-2 text-sm"><Check className="size-4" /> Flow ends</div>
+        </>}
+        {(testing || (slot && editor)) && <Sheet open onOpenChange={open => {
+          if (!open) { setTesting(false); close(); }
+        }}>
+          <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-md">
+            <SheetHeader className="border-b"><SheetTitle>{testing ? 'Test flow' : editor?.step ? 'Step settings' : 'Insert step'}</SheetTitle></SheetHeader>
+            {testing ? <div className="pt-4"><FlowTest steps={steps} trigger={title} /></div> : slot && editor &&
+              <AutomationEditor id={editor.key} initialKind={editor.kind} step={editor.step}
+                events={props.events} exits={exitEvents} templates={props.templates} templatesUrl={props.templatesUrl}
+                initialDelay={slot.index === 0 ? '0' : '1d'} canBranch={depth(slot.path) < maxBranchDepth}
+                onCancel={() => close()} onApply={value => {
+                  setSteps(spliceTree(steps, editor.step ? slot : undefined, slot, value));
+                  close();
+                }} onRemove={() => { setSteps(spliceTree(steps, slot)); close(true); }} />}
+          </SheetContent>
+        </Sheet>}
       </div>
     </form>
   );

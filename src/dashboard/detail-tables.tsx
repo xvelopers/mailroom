@@ -53,7 +53,7 @@ export function EventsTable({ rows, slug }: { rows: EventRow[]; slug: string }) 
         ),
       },
       {
-        header: 'Sequences', id: 'sequences', cell: ({ row: { original: { starts, stops } } }) => (
+        header: 'Flows', id: 'sequences', cell: ({ row: { original: { starts, stops } } }) => (
           <div className="small whitespace-normal">
             {starts.map((key) => <div key={key}>Starts <a href={`${sequenceBase}/${encodeURIComponent(key)}`}>{key}</a></div>)}
             {stops.map((key) => <div key={key}>Stops <a href={`${sequenceBase}/${encodeURIComponent(key)}`}>{key}</a></div>)}
@@ -112,7 +112,8 @@ export function TopicsTable({ topics, action }: { topics: Topic[]; action: strin
 export function EnrollmentsTable({ rows, trigger, paused }: { rows: EnrollmentRow[]; trigger: string; paused: boolean }) {
   return (
     <DataTable label="Recent enrollments" data={rows} empty={paused
-      ? 'No enrollments yet. Activate the sequence to start enrolling contacts.'
+      ? 'No enrollments yet. Activate the flow to start enrolling contacts.'
+      : trigger.startsWith('@') ? 'No enrollments yet. Waiting for the start trigger.'
       : `No enrollments yet. Send ${trigger} to POST /v1/events.`} columns={[
       { header: 'Email', accessorKey: 'email' },
       {

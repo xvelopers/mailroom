@@ -470,7 +470,11 @@ export function registerCampaigns(dash: Hono<DashEnv>) {
   dash.post(segments + '/delete', async c => {
     const p = await project(c);
     const { id } = await form(c);
-    await c.env.DB.prepare('DELETE FROM audience_segments WHERE product_id=? AND id=?').bind(p.id, str(id)).run();
+    const result = await c.env.DB.prepare(`DELETE FROM audience_segments WHERE product_id=? AND id=?
+      AND NOT EXISTS (SELECT 1 FROM sequences s WHERE s.product_id=audience_segments.product_id
+        AND (s.trigger_event IN ('@join:' || audience_segments.id, '@leave:' || audience_segments.id)
+          OR instr(s.trigger_event, '@date:' || audience_segments.id || ':')=1))`).bind(p.id, str(id)).run();
+    if (!result.meta.changes) return go(c, projectPath(p.slug, 'segments'), { err: 'Segment unavailable or used by a flow. Check flow triggers before removing it.' });
     return go(c, projectPath(p.slug, 'segments'), { ok: 'Segment removed.' });
   });
   dash.get(segments + '/contacts.csv', async c => {

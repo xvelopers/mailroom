@@ -23,9 +23,11 @@ try {
   await build({
     stdin: { contents: `
       export * from './src/services/sequences';
+      export * from './src/services/flow-triggers';
+      export * from './src/dashboard/flow-tree';
       export { upsertEventType, deleteEventType } from './src/services/events';
       export { requireProduct } from './src/services/products';
-      export { upsertTemplate } from './src/services/templates';
+      export { upsertTemplate, deleteTemplate } from './src/services/templates';
       export { default as worker } from './src/index';
     `, resolveDir: process.cwd() },
     outfile, bundle: true, platform: 'node', format: 'esm',
@@ -266,6 +268,87 @@ try {
   assert.equal(sent.length, beforeReuse + 2);
   assert.equal(await sql("SELECT COUNT(*) AS n FROM contacts WHERE email LIKE 'test-%'").first('n'), 0);
   assert.equal(await sql("SELECT COUNT(*) AS n FROM messages WHERE to_email LIKE 'test-%' AND contact_id IS NOT NULL").first('n'), 0);
+  // Dashboard and graph operations use the same validated tree as the API.
+  const flowRoot = '/p/one/sequences';
+  const createFlow = (fields) => service.worker.fetch(new Request(env.APP_URL + flowRoot, {
+    headers: { origin: env.APP_URL, cookie: 'mr_session=admin' },
+    method: 'POST', body: new URLSearchParams(fields),
+  }), env);
+  const started = await createFlow({ key: 'inline', trigger_event: 'account.ready', declare_event: 'account.ready',
+    preset: 'followup', mail: 'welcome', second: 'reminder' });
+  assert.match(started.headers.get('location'), /inline\?ok=/);
+  const savedFlow = await client.getSequence('inline');
+  assert.equal(savedFlow.status, 'paused');
+  assert.equal(savedFlow.steps.length, 2);
+  assert.equal(savedFlow.steps[1].delay, '2d');
+  const source = [{ id: 'check', condition, then: [{ template: 'welcome', id: 'yes' }], else: [] }, { template: 'reminder', id: 'next' }];
+  const root = { path: 'flow', index: 0 }, left = { path: 'flow-0-then', index: 0 }, right = { path: 'flow-0-else', index: 0 };
+  assert.equal(service.canMove(source, root, left), false);
+  assert.equal(service.canMove(source, left, right), true);
+  const moved = service.spliceTree(source, left, right, source[0].then[0]);
+  assert.equal(moved[0].else[0].id, 'yes');
+  assert.equal(moved[0].then.length, 0);
+  assert.equal(source[0].then.length, 1);
+  assert.deepEqual(service.duplicateStep(moved[0]), { condition, then: [], else: [{ template: 'welcome' }] });
+  // Verify native triggers, project isolation, no backfill and one-shot scheduling.
+  const at = Date.now(), planned = at + 86400000;
+  const native = trigger_event => ({ trigger_event, status: 'active', steps: [{ template: 'welcome' }] });
+  const runs = key => sql(`SELECT count(*) n FROM enrollments e JOIN sequences s ON s.id=e.sequence_id
+    WHERE s.product_id='one' AND s.key=?`, key).first('n');
+  await sql("INSERT INTO audience_segments VALUES ('trial','one','Trials',?,?)", JSON.stringify({ attribute: 'plan', value: 'testing' }), at).run();
+  await sql("INSERT INTO contacts(id,product_id,email,attributes,created_at,updated_at) VALUES ('first','one','first@example.test',?,?,?)",
+    '{"plan":"testing"}', at, at).run();
+  for (const [k, t] of Object.entries({ contact: '@created', changes: '@updated', subscribed: '@topic:news', manual: '@manual',
+    joined: '@join:trial', left: '@leave:trial', schedule: '@date:trial:' + planned, opened: '@opened:welcome', clicked: '@clicked:welcome' })) {
+    await save('flow-' + k, { ...native(t), entry: 'every_time' });
+  }
+  await assert.rejects(service.upsertSequence(env, other, 'invalid', native('@join:trial')), /existing segment/);
+  await assert.rejects(save('invalid', native('@date:trial:100')), /future/);
+  await assert.rejects(save('invalid', native('@unknown')), /valid flow/);
+  await service.checkFlowSegments(env);
+  assert.equal(await runs('flow-joined'), 0);
+  await sql("INSERT INTO contacts(id,product_id,email,created_at,updated_at) VALUES ('second','one','second@example.test',?,?),('different','two','second@example.test',?,?)", at, at, at, at).run();
+  assert.equal(await runs('flow-contact'), 1);
+  for (let n = 0; n < 2; n++) {
+    await sql("UPDATE contacts SET attributes=?, updated_at=? WHERE id='second'", '{"plan":"testing"}', Date.now()).run();
+    await service.checkFlowSegments(env);
+  }
+  assert.equal(await runs('flow-changes'), 1);
+  assert.equal(await runs('flow-joined'), 1);
+  await sql("UPDATE contacts SET attributes='{}' WHERE id='first'").run();
+  await service.checkFlowSegments(env);
+  assert.equal(await runs('flow-left'), 1);
+  assert.equal(await runs('flow-schedule'), 0);
+  await service.checkFlowSegments(env, planned);
+  await service.checkFlowSegments(env, planned + 1);
+  assert.equal(await runs('flow-schedule'), 1);
+  await sql("INSERT INTO contact_topics VALUES ('second','news',1,?)", at).run();
+  await sql("UPDATE contact_topics SET subscribed=1 WHERE contact_id='second'").run();
+  assert.equal(await runs('flow-subscribed'), 1);
+  const manual = (await service.getSequence(env, product.id, 'flow-manual')).id;
+  await service.enrollManually(env, product.id, manual, 'second@example.test');
+  await assert.rejects(service.enrollManually(env, 'two', manual, 'second@example.test'), /No enrollment/);
+  assert.equal(await runs('flow-manual'), 1);
+  await sql("INSERT INTO messages(id,product_id,contact_id,stream,template_key,to_email,status,created_at,updated_at) VALUES ('clicked','one','second','updates','welcome','second@example.test','sent',1,1)").run();
+  await sql("INSERT INTO message_engagement VALUES ('clicked','one',?,NULL)", at).run();
+  await sql("UPDATE message_engagement SET clicked_at=?,opened_at=? WHERE message_id='clicked'", at, at).run();
+  assert.equal(await runs('flow-opened'), 1);
+  assert.equal(await runs('flow-clicked'), 1);
+  const removeSegment = await service.worker.fetch(new Request(env.APP_URL + '/p/one/segments/delete', {
+    headers: { origin: env.APP_URL, cookie: 'mr_session=admin' },
+    method: 'POST', body: new URLSearchParams({ id: 'trial' }),
+  }), env);
+  assert.match(removeSegment.headers.get('location'), /segments\?err=/);
+  assert.equal(await sql("SELECT count(*) FROM audience_segments WHERE id='trial'").first('count(*)'), 1);
+  await save('tracked-source', native('@clicked:topic'));
+  await assert.rejects(service.deleteTemplate(env, product.id, 'topic'), /tracked-source/);
+  await sql("UPDATE contacts SET unsubscribed_all=1 WHERE id='second'").run();
+  await assert.rejects(service.enrollManually(env, product.id, manual, 'second@example.test'), /No enrollment/);
+  assert.equal(await runs('flow-manual'), 1);
+  await save('flow-contact', { status: 'paused' });
+  await sql("INSERT INTO contacts(id,product_id,email,created_at,updated_at) VALUES ('paused','one','paused@example.test',?,?)", at, at).run();
+  assert.equal(await runs('flow-contact'), 1);
+  console.log('Passed flow editor, starter presets, custom and built-in triggers, scheduled and manual enrollment checks.');
   console.log('Passed automation, goal attribution, enrollment edits, template stream and test recipient safety checks.');
 } finally {
   globalThis.fetch = originalFetch;

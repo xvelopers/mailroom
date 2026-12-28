@@ -26,11 +26,13 @@
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@block65/webcrypto-web-push": "^2.0.0",
+    "@dagrejs/dagre": "^3.1.5",
     "@fontsource-variable/geist-mono": "^5.3.1",
     "@fontsource-variable/schibsted-grotesk": "^5.3.1",
     "@tanstack/react-query": "^5.108.6",
     "@tanstack/react-router": "^1.170.46",
     "@tanstack/react-table": "^8.21.3",
+    "@xyflow/react": "^13.1.0",
     "aws4fetch": "^1.0.20",
     "better-auth": "^1.7.30",
     "class-variance-authority": "^0.7.1",

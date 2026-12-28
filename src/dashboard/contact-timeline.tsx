@@ -11,7 +11,7 @@ import { Button, buttonVariants } from './ui/button';
 
 type Props = { slug: string; timeline: ContactTimeline; role?: MemberRole };
 type Activity = ContactTimeline['activity'][number];
-const kinds = { message: 'Outgoing', inbound: 'Inbox', event: 'Events', sequence: 'Sequences' };
+const kinds = { message: 'Outgoing', inbound: 'Inbox', event: 'Events', sequence: 'Flows' };
 const icons = { message: Mail, inbound: MailOpen, event: Zap, sequence: Workflow };
 const link = 'font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-4 hover:decoration-current';
 export const contactPath = (slug: string, id: string) => `${projectPath(slug, 'contacts')}/${encodeURIComponent(id)}`;
@@ -32,7 +32,7 @@ function ActivityContent({ item, slug, readOnly }: { item: Activity; slug: strin
           {readOnly ? item.name : <a className={link} href={`${projectPath(slug, 'sequences')}/${encodeURIComponent(item.key)}`}>{item.name}</a>}
           <p className="text-xs text-muted-foreground">
             Enrolled · {item.last_position} {item.last_position === 1 ? 'step' : 'steps'} processed{item.exit_reason && ` · ${item.exit_reason}`}
-            {item.status === 'active' && (item.paused ? ' · Sequence paused' : item.next_run_at != null && <> · Next step <Timestamp at={item.next_run_at} /></>)}
+            {item.status === 'active' && (item.paused ? ' · Flow paused' : item.next_run_at != null && <> · Next step <Timestamp at={item.next_run_at} /></>)}
           </p>
         </>
       );

@@ -268,6 +268,11 @@ export function mountDashboardPage(element: HTMLDivElement, refresh: () => Promi
     }
     bindMailList(element, signal, navigate);
     element.querySelectorAll<HTMLElement>('[data-inbox-editor]').forEach(editor => bindMailEditor(editor, signal, refresh, navigate));
+    // Snapshot the server form before shadcn replaces its native selects.
+    const original = element.querySelector<HTMLFormElement>('#seq-form');
+    const settings = () => original && JSON.stringify(['name', 'trigger_event', 'exit_events', 'goal_event', 'entry', 'after']
+      .map(key => (original.elements.namedItem(key) as HTMLInputElement | null)?.value ?? ''));
+    const saved = settings();
     mountSelects(element, roots, signal);
     if (element.querySelector('[data-inbox-push]')) {
       signal.addEventListener('abort', mountInboxPush(element), { once: true });
@@ -283,6 +288,15 @@ export function mountDashboardPage(element: HTMLDivElement, refresh: () => Promi
       }).catch((error: unknown) => console.error('Could not load delivery activity', error));
     }
 
+    const start = element.querySelector<HTMLElement>('[data-flow-start]');
+    if (start?.dataset.flowStart) {
+      const options = JSON.parse(start.dataset.flowStart);
+      void import('./flow-start').then(({ FlowStart }) => {
+        if (signal.aborted) return;
+        const changed = () => start.querySelector('[name="trigger_event"]')?.dispatchEvent(new Event('input', { bubbles: true }));
+        roots.push(hydrateRoot(start, <FlowStart {...options} changed={changed} />));
+      });
+    }
     const sequenceFlow = element.querySelector<HTMLElement>('[data-sequence-flow]');
     if (sequenceFlow?.dataset.sequenceFlow) {
       const props: SequenceFlowProps = JSON.parse(sequenceFlow.dataset.sequenceFlow);
@@ -303,9 +317,19 @@ export function mountDashboardPage(element: HTMLDivElement, refresh: () => Promi
           element.removeEventListener('mailroom-select', onInput);
         };
       };
-      void import('./sequence-flow').then(({ SequenceFlow }) => {
-        if (!signal.aborted) roots.push(hydrateRoot(sequenceFlow, <SequenceFlow {...props} observeSettings={observeSettings} />));
-      }).catch((error: unknown) => console.error('Could not load the sequence flow', error));
+      const desktop = () => window.matchMedia('(min-width: 768px)').matches;
+      const status = document.querySelector<HTMLFormElement>('form[data-flow-status]');
+      status?.addEventListener('submit', event => {
+        if (props.active) return;
+        if (original?.dataset.unsaved || settings() !== saved) {
+          event.preventDefault();
+          window.alert('Save your changes before activating this flow.');
+        }
+      }, { signal });
+      void Promise.all([import('./sequence-flow'), import('./flow-canvas').catch(() => null)]).then(([{ SequenceFlow }, canvas]) => {
+        if (!signal.aborted) roots.push(hydrateRoot(sequenceFlow, <SequenceFlow {...props} observeSettings={observeSettings}
+          Canvas={canvas?.FlowCanvas} desktop={desktop} />));
+      }).catch((error: unknown) => console.error('Could not load the flow', error));
     }
 
     const panes = element.querySelector<HTMLElement>('[data-detail-panes]');

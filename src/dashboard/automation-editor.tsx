@@ -64,7 +64,7 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
           onApply({ ...branches, condition });
         } else {
           if (!events.includes(event)) throw new Error('Choose a declared event.');
-          if (exits.includes(event)) throw new Error('This event stops the sequence. Remove it from stop events first.');
+          if (exits.includes(event)) throw new Error('This event stops the flow. Remove it from stop events first.');
           const minutes = duration(timeout);
           if (!minutes) throw new Error('Wait for at least one minute.');
           onApply({ ...branches, wait_for: { event, timeout: minutes } });
@@ -113,7 +113,7 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
       </Field>
       {kind === 'email' && <>
         <Field>
-          <FieldLabel htmlFor="sequence-email-template" help="Sequences use updates templates. Mailroom checks the contact’s preferences and delivery blocks before sending.">Email template</FieldLabel>
+          <FieldLabel htmlFor="sequence-email-template" help="Flows use updates templates. Mailroom checks the contact’s preferences and delivery blocks before sending.">Email template</FieldLabel>
           <SelectField id="sequence-email-template" autoFocus={!!step || !canBranch} value={selectedTemplate ? template : ''}
             onValueChange={setTemplate} options={[
               { value: '', label: 'Choose a template…' },
@@ -156,7 +156,7 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
       </>}
       {kind === 'wait' && <>
         <Field>
-          <FieldLabel htmlFor="wait-event" help="The first new matching event from this contact selects Event received. Events that stop the sequence are unavailable.">Wait for event</FieldLabel>
+          <FieldLabel htmlFor="wait-event" help="The first new matching event from this contact selects Event received. Events that stop the flow are unavailable.">Wait for event</FieldLabel>
           <SelectField id="wait-event" autoFocus={!!step} value={event} onValueChange={setEvent}
             options={[
               { value: '', label: 'Choose a declared event…' },
@@ -171,7 +171,7 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
       </>}
       {error && <Alert className="text-destructive">{error}</Alert>}
       {confirm && <Alert>Removing this decision also removes both paths and their emails.</Alert>}
-      <p className="text-xs text-muted-foreground">Finish this step, then choose Save sequence to keep your changes.</p>
+      <p className="text-xs text-muted-foreground">Finish this step, then choose Save flow to keep your changes.</p>
       <div className="flex flex-wrap justify-end gap-2">
         {step && <Button type="button" variant="destructive" className="mr-auto"
           onClick={() => !confirm && (step.then?.length || step.else?.length) ? setConfirm(true) : onRemove()}>

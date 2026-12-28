@@ -42,7 +42,7 @@ const links = [
   { section: 'integrations', label: 'Integrations', icon: Plug },
   { section: 'team', label: 'Team', icon: UserRoundCog },
   { section: 'templates', label: 'Templates', icon: FileText },
-  { section: 'sequences', label: 'Sequences', icon: Workflow },
+  { section: 'sequences', label: 'Flows', icon: Workflow },
   { section: 'events', label: 'Events', icon: CircleDot },
   { section: 'topics', label: 'Topics', icon: ListChecks },
   { section: 'contacts', label: 'Contacts', icon: Users },

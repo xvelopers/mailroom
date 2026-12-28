@@ -1,8 +1,33 @@
-# Branching sequences
+# Flows
 
-Open **Sequences** in a project. Create a paused sequence with a declared start event. Add an email, **If / else** decision, or **Wait for event** step. Each decision has two paths. Add emails or further decisions inside either path. Both paths rejoin at the next step below the decision. An empty path continues immediately.
+Open **Flows** in a project. Name your flow and choose a blank canvas, a welcome email, a two-day follow-up or a reminder for a missing event. New dashboard flows start paused. Select an updates template for each email. Topic preferences and suppression rules still apply.
 
-Use **Apply changes** to update a step in the editor, then **Save sequence** to persist the flow. Activate it when ready. Each path shows how many runs took it. Only templates from the updates stream are eligible. Topic preferences and suppression rules still apply.
+## Choose a trigger
+
+You can start without declaring an event. Choose **Start when** to select how contacts enter.
+
+| Trigger | Who enters |
+| --- | --- |
+| Contact created or updated | New contacts, including imports, or existing contacts when their email, external ID, language or attributes change |
+| Joins or leaves a segment | Contacts whose membership changes after activation. Existing members form the baseline. Editing segment filters can change membership. |
+| Subscribes to a topic | Contacts explicitly subscribed for the first time or after opting out. Default preferences do not count. |
+| Custom event | Contacts for whom your app reports the event. Choose an existing event or **+ Declare new event** here. Declaring the event registers its name. Your app still needs to send it. |
+| Email opened or link clicked | The first recorded open or click per tracked message using the chosen updates template. Messages from the same flow are excluded. Mail clients can block tracking or generate automatic opens and clicks. |
+| Scheduled date | Contacts in the chosen segment at the first scan on or after the UTC start time. Activate before the start time. This runs once. |
+| Manual enrollment | After activation, enter an existing contact’s email in **Enroll a contact**. |
+
+The scheduler checks up to 12 due segment and date triggers per minute, oldest check first. Changes that reverse between scans may be missed. Pausing and reactivating a segment flow resets its baseline. Built-in triggers provide empty event properties. Use contact attributes in their conditions.
+
+## Edit and test
+
+1. Click **+** to insert an email, **If / else** decision or **Wait for event** step. Each decision has two paths that rejoin at the next step below it. An empty path continues immediately.
+2. Select a step to edit it, then choose **Apply changes**. Drag its grip to another **+** to move the step with its branches. Use **List** for arrow controls on smaller screens. Duplicate, undo and redo work on unsaved step changes.
+3. Choose **Test** and supply fictional contact attributes and event properties as JSON objects. Enter event names to simulate successful waits. The preview runs in the browser without enrollment, delivery or eligibility checks.
+4. Choose **Save flow**, review repeat and stop rules and activate when ready. Changes saved on an active flow can affect runs in progress. Step conversions count runs that reached that step and met the current goal. The same conversion may appear at several steps.
+
+## Upgrading and API compatibility
+
+Apply migration `0019_flow_triggers.sql` before using the new Worker. Run `npm run db:migrate:local` for local development. The dashboard keeps existing `/sequences` links and the API keeps its sequence endpoints. The `trigger_event` field accepts declared event names or a reserved built-in value such as `@created`, `@updated`, `@manual`, `@topic:<key>`, `@opened:<template-key>`, `@clicked:<template-key>`, `@join:<segment-id>`, `@leave:<segment-id>` or `@date:<segment-id>:<unix-ms>`. Do not send these reserved values as analytics events.
 
 ## Example
 
@@ -46,8 +71,8 @@ Send `{"status":"active"}` to the same endpoint to activate the saved sequence. 
 
 ## Conversion goals
 
-Choose a declared **Conversion goal** in sequence settings or set `goal_event`. The goal is saved when each run begins. A run converts once when the same contact reports that event within 30 days of entry, even after the last email. Multiple qualifying runs for that contact can each convert. This counts outcomes, without claiming that the email caused the action.
+Choose a declared **Conversion goal** in **Flow settings** or set `goal_event`. The goal is saved when each run begins. A run converts once when the same contact reports that event within 30 days of entry, even after the last email. Multiple qualifying runs for that contact can each convert. This counts outcomes, without claiming that the email caused the action.
 
 The goal does not stop email delivery unless you also include it in `exit_events`. Changing the goal affects new runs. Set `goal_event` to `null` to stop assigning goals.
 
-The sequence detail page and `GET /v1/sequences/:key` report the current goal. The API returns `goal` with `event`, `window_days`, `enrolled`, `converted`, and `rate`. The rate is a fraction of all enrollments started with that goal, including ongoing runs. It is `null` until the first qualifying enrollment.
+The flow detail page and `GET /v1/sequences/:key` report the current goal. The API returns `goal` with `event`, `window_days`, `enrolled`, `converted`, and `rate`. The rate is a fraction of all enrollments started with that goal, including ongoing runs. It is `null` until the first qualifying enrollment.

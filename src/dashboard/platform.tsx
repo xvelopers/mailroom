@@ -101,7 +101,7 @@ export function registerPlatform(dash: Hono<DashEnv>) {
                   <TableHead>
                     <span className="inline-flex items-center gap-1">
                       Stream
-                      <InfoTip label="Email stream" text="Auth covers sign-in and other transactional mail. Updates covers campaigns and sequences. Reply covers messages composed, answered or manually forwarded in the inbox." />
+                      <InfoTip label="Email stream" text="Auth covers sign-in and other transactional mail. Updates covers campaigns and flows. Reply covers messages composed, answered or manually forwarded in the inbox." />
                     </span>
                   </TableHead>
                   {reportMetrics.map(([key, label]) => (
@@ -139,7 +139,7 @@ export function registerPlatform(dash: Hono<DashEnv>) {
           <DetailBlock title="Goals and conversions">
             <p className="text-sm text-muted-foreground">
               A conversion means a contact completed the selected goal event. Campaigns credit the latest eligible send
-              in the seven days before the event.{!viewer && ' Sequences count goals within 30 days of enrollment.'}
+              in the seven days before the event.{!viewer && ' Flows count goals within 30 days of enrollment.'}
             </p>
             <div className="flex gap-2">
               {(viewer ? ['campaigns'] : ['campaigns', 'sequences']).map((k) => (
@@ -148,7 +148,7 @@ export function registerPlatform(dash: Hono<DashEnv>) {
                   className={buttonVariants({ variant: 'outline', size: 'sm', className: 'capitalize' })}
                   href={'/p/' + p.slug + '/' + k}
                 >
-                  {k}
+                  {k === 'sequences' ? 'Flows' : 'Campaigns'}
                 </a>
               ))}
             </div>
@@ -412,7 +412,7 @@ export function registerPlatform(dash: Hono<DashEnv>) {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Checkbox id="stripe" name="stripe" defaultChecked={!!opts?.stripe && !!configured.stripe} disabled={!configured.stripe} />
-                <FieldLabel htmlFor="stripe" help="Verified billing events can start or stop email sequences. Mailroom matches existing contacts by app user ID and processes only events you declared. See Connection details for setup.">
+                <FieldLabel htmlFor="stripe" help="Verified billing events can start or stop email flows. Mailroom matches existing contacts by app user ID and processes only events you declared. See Connection details for setup.">
                   Listen for Stripe events
                 </FieldLabel>
                 <Badge>{configured.stripe ? 'Configured' : 'Setup required'}</Badge>

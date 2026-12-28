@@ -7,14 +7,14 @@ Mailroom is a self-hosted email dashboard and API for teams running multiple app
 Each project has its own API keys, contacts, templates, domains and inbox. Authentication emails use `auth.<domain>`. Updates use `updates.<domain>` and include unsubscribe controls.
 
 - Send sign-in codes and password resets immediately. Trigger onboarding or follow-up emails from events.
-- Build localized templates visually or in HTML. Add [branches, event waits and conversion goals](docs/automation.md) to sequences.
+- Build localized templates visually or in HTML. Build [visual flows](docs/automation.md) with contact, segment, email and custom event triggers, branches, waits and conversion goals.
 - [Import contacts, save segments and schedule campaigns](docs/campaigns.md). Review recipients, compare A/B variants and measure conversions.
 - [Compose and triage inbox mail](docs/inbox-tools.md) with attachments, assignments, shared notes, drafts, saved replies and optional AI assistance.
 - [Manage project roles and integrations](docs/platform.md), including optional tracking, signed webhooks, Resend, Stripe events, signup forms and website chat.
 - Manage topic preferences and handle delivery reports, bounces and complaints from SES through SNS.
 - Verify sending domains, connect Cloudflare zones and reply to incoming messages in their original threads.
 - [Forward messages and receive browser notifications](docs/deployment.md#inbox-notifications-and-forwarding). Choose recipients for each mailbox or forward a single message after previewing it.
-- Follow a contact's delivery history, events, sequences, inbox activity and topic preferences in one place.
+- Follow a contact's delivery history, events, flows, inbox activity and topic preferences in one place.
 - Connect an app through the [REST API](docs/api.md) or [MCP server](docs/mcp.md). Use idempotency keys to guard against duplicate sends and events.
 
 ## Run locally
@@ -39,7 +39,7 @@ npm run dev
 2. Look for **Magic link for admin@example.test** in the terminal running `npm run dev`. Local sign-in prints the link there. No email is sent.
 3. Open the link within 15 minutes and select **Continue to Mailroom**.
 4. With the demo data, you'll see three projects. Open **Fieldwork → Templates → Welcome email**. The **Live preview** should show “Welcome to Fieldwork.”
-5. In **Fieldwork → Sequences → Getting started**, inspect the two paths after a one-day event wait. The example is paused. Try a segment with the attribute `plan` equal to `trial` to see two matching demo contacts.
+5. In **Fieldwork → Flows → Getting started**, inspect the two paths after a one-day event wait. The example is paused. Choose **Test → Preview path** to simulate a timeout, then enter `workspace.created` under **Events received during waits** and preview again. No messages are sent. Try a segment with the attribute `plan` equal to `trial` to see two matching demo contacts.
 
 Next time, run `npm run dev`. Wrangler keeps the local database and files under `.wrangler/`. After pulling new migrations, run `npm run db:migrate:local` before restarting.
 

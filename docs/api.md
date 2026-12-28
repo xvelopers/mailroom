@@ -124,7 +124,7 @@ Always available: `user.*` (contact id, email, attributes), `product.name`, `pro
 
 ## Sequences
 
-Declare the trigger and exit events and create all referenced updates templates first. Use `paused` to save a sequence without starting delivery. Each delay runs from the preceding step, or from the event for the first step.
+The dashboard calls sequences **Flows**. Use a declared event name or a [built-in trigger](automation.md#upgrading-and-api-compatibility) such as `@created` in `trigger_event`. Declare any exit, wait and goal events and create all referenced updates templates first. Use `paused` to save a sequence without starting delivery. Each delay runs from the preceding step, or from enrollment for the first step.
 
 ```http
 PUT /v1/sequences/onboarding

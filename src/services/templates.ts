@@ -172,13 +172,14 @@ export async function deleteVariant(env: Env, templateId: string, locale: string
 export async function deleteTemplate(env: Env, productId: string, key: string) {
   const used = (
     await env.DB.prepare(
-      'SELECT DISTINCT s.key FROM sequence_steps st JOIN sequences s ON s.id = st.sequence_id WHERE s.product_id = ? AND st.template_key = ?',
+      `SELECT s.key FROM sequences s WHERE s.product_id = ? AND (s.trigger_event IN ('@opened:' || ?, '@clicked:' || ?)
+        OR EXISTS (SELECT 1 FROM sequence_steps st WHERE st.sequence_id = s.id AND st.template_key = ?))`,
     )
-      .bind(productId, key)
+      .bind(productId, key, key, key)
       .all<{ key: string }>()
   ).results;
   if (used.length) {
-    throw new HttpError(409, `Template "${key}" is used by sequence(s): ${used.map((u) => u.key).join(', ')}. Remove it from those first.`, 'template_in_use');
+    throw new HttpError(409, `Template "${key}" is used by these flows: ${used.map((u) => u.key).join(', ')}. Remove it from those first.`, 'template_in_use');
   }
   await env.DB.prepare('DELETE FROM templates WHERE product_id = ? AND key = ?').bind(productId, key).run();
 }
