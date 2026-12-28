@@ -331,6 +331,119 @@ try {
   assert.equal((await preferences({ topics: { news: true }, unsubscribed_all: false })).status, 200);
   assert.deepEqual(await topicRows(), [{ topic: 'news', subscribed: 1 }]);
   assert.equal((await prefsContact()).unsubscribed_all, 0);
+  // Merely reviewing a list must never enroll people in a welcome flow.
+  await DB.batch([
+    sql("INSERT INTO sequences(id,product_id,key,name,trigger_event,created_at,updated_at) VALUES ('welcome-flow','one','welcome-flow','Welcome','@created',1,1)"),
+    sql("INSERT INTO sequence_steps(id,sequence_id,position,delay_minutes,template_key,created_at) VALUES ('welcome-step','welcome-flow',1,0,'general',1)"),
+  ]);
+  const welcomeEnrollments = () => DB.prepare("SELECT COUNT(*) AS n FROM enrollments WHERE sequence_id='welcome-flow'").first('n');
+  const oneTime = { name: 'Announcement', template: 'general', a: 'default', nonce: await compose('general') };
+  const uploadAudience = (text, permission = '1') => {
+    const data = new FormData();
+    for (const [key, value] of Object.entries({ ...oneTime, source: 'csv', permission })) data.append(key, value);
+    data.append('file', new Blob([text]), 'audience.csv');
+    return data;
+  };
+  const newForm = await page(campaigns + '/new?template=general');
+  assert.match(newForm, /Audience source/);
+  assert.match(newForm, /Connected application/);
+  assert.match(newForm, /Upload CSV/);
+  await submit(campaigns, { ...oneTime, source: 'invalid', segment: '' }, false);
+  await submit(campaigns, { ...oneTime, source: 'app' }, false);
+  await submit(campaigns, uploadAudience('email\nno-consent@example.test', '0'), false);
+  await submit(campaigns, uploadAudience('email\nnew@example.test\nNEW@example.test'), false);
+  await DB.prepare("UPDATE template_variants SET subject='Hi {{ user.first_name }}' WHERE id='vg'").run();
+  await sql("INSERT INTO suppressions VALUES ('*','bounced@example.test','bounce',NULL,1)").run();
+  const file = 'email,first_name,external_id,unsubscribed_all\nbounced@example.test,B,,0\nsingle@example.test,Sara,owner,0\nuser7@example.test,X,,0\nuser9@example.test,Y,,0\noptout@example.test,Z,,1';
+  const single = (await submit(campaigns, uploadAudience(file))).pathname;
+  assert.equal((await submit(campaigns, uploadAudience(file))).pathname, single);
+  const review = await page(single);
+  assert.match(review, /One-time CSV/);
+  assert.match(review, /Suppressed/);
+  assert.match(review, /Unsubscribed/);
+  assert.match(review, /Topic-specific consent only/);
+  assert.match(review, /Opted out in CSV/);
+  assert.doesNotMatch(review, /user0@example/);
+  const only = await DB.prepare("SELECT * FROM contacts WHERE email='single@example.test'").first();
+  assert.equal(only.external_id, null);
+  assert.equal(only.campaign_only, 1);
+  assert.equal(only.attributes, '{}');
+  assert.doesNotMatch(await page('/p/one/contacts'), /single@example/);
+  assert.doesNotMatch(await (await request(segments + '/contacts.csv')).text(), /single@example/);
+  const all = await freshDraft({ ...oneTime, segment: '' });
+  assert.doesNotMatch(await page(all), /single@example/);
+  const before = sent.length;
+  await submit(single + '/schedule', instant);
+  await release();
+  assert.equal(await tick(), 1);
+  assert.equal(sent.length, before + 1);
+  assert.equal(sent.at(-1).Content.Simple.Subject.Data, 'Hi Sara');
+  assert.deepEqual(sent.at(-1).Destination.ToAddresses, ['single@example.test']);
+  await sql('UPDATE contacts SET unsubscribed_all=1 WHERE id=?', only.id).run();
+  await upload('email\nsingle@example.test');
+  assert.equal(await sql('SELECT campaign_only FROM contacts WHERE id=?', only.id).first('campaign_only'), 0);
+  assert.equal(await sql('SELECT unsubscribed_all FROM contacts WHERE id=?', only.id).first('unsubscribed_all'), 1);
+
+  const transport = globalThis.fetch;
+  const endpoint = 'https://app.example.test/audience';
+  const token = 'sample-token'.repeat(4);
+  const config = url => JSON.stringify({ one: { audience: { url, token } } });
+  const appForm = { ...oneTime, source: 'app' };
+  let lists = 0, checks = 0, offline = true, malformed = true;
+  globalThis.fetch = async (target, options) => {
+    if (typeof target !== 'string') return transport(target, options);
+    assert.equal(target, endpoint);
+    assert.equal(options.headers.Authorization, 'Bearer ' + token);
+    assert.equal(options.redirect, 'error');
+    const body = JSON.parse(options.body);
+    if (body.action === 'list') {
+      if (malformed) return Response.json({ recipients: [{ email: 'bad@example.test' }] });
+      lists++;
+      return Response.json(body.cursor ? { recipients: [
+        { email: 'left@example.test', subscribed: true },
+        { email: 'single@example.test', subscribed: true },
+        { email: 'disabled@example.test', subscribed: false },
+      ] } : { recipients: [{ email: 'app@example.test', subscribed: true, attributes: { first_name: 'Bo' } }], next_cursor: 'p2' });
+    }
+    assert.equal(body.action, 'check');
+    assert.deepEqual(body.emails.sort(), ['app@example.test','left@example.test']);
+    checks++;
+    return offline ? new Response('unavailable', { status: 503 }) : Response.json({ eligible: ['app@example.test'] });
+  };
+  env.MAILROOM_INTEGRATIONS = config('http://insecure.example.test');
+  await submit(campaigns, appForm, false);
+  env.MAILROOM_INTEGRATIONS = config(endpoint);
+  await submit(campaigns, appForm, false);
+  malformed = false;
+  const connected = (await submit(campaigns, appForm)).pathname;
+  assert.equal((await submit(campaigns, appForm)).pathname, connected);
+  assert.equal(lists, 2);
+  const appReview = await page(connected);
+  assert.ok(!appReview.includes(token) && !appReview.includes(endpoint));
+  assert.match(appReview, /Not subscribed in app/);
+  assert.match(appReview, /Unsubscribed/);
+  await submit(connected + '/schedule', instant);
+  env.MAILROOM_INTEGRATIONS = config(endpoint + '/changed');
+  await release();
+  assert.equal(await tick(), 0);
+  assert.equal(checks, 0);
+  env.MAILROOM_INTEGRATIONS = config(endpoint);
+  await release();
+  assert.equal(await tick(), 0);
+  assert.match(await page(connected), /Waiting for the connected app/);
+  offline = false;
+  await release();
+  assert.equal(await tick(), 2);
+  assert.equal(checks, 2);
+  assert.equal(sent.length, before + 2);
+  assert.equal(sent.at(-1).Content.Simple.Subject.Data, 'Hi Bo');
+  assert.deepEqual(sent.at(-1).Destination.ToAddresses, ['app@example.test']);
+  assert.match(await page(connected), /No longer eligible/);
+  assert.equal(await welcomeEnrollments(), 0);
+  await upload('email\napp@example.test');
+  assert.equal(await welcomeEnrollments(), 1);
+  globalThis.fetch = transport;
+  console.log('Passed one-time CSV isolation, connected app pagination, consent rechecks, outages and safe replay.');
   console.log('Passed campaign CSV, segment, preview, scope, scheduling, cancellation, pacing, opt-out, A/B and attribution checks.');
 } finally {
   globalThis.fetch = realFetch;

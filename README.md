@@ -8,7 +8,7 @@ Each project has its own API keys, contacts, templates, domains and inbox. Authe
 
 - Send sign-in codes and password resets immediately. Trigger onboarding or follow-up emails from events.
 - Build localized templates visually or in HTML. Build [visual flows](docs/automation.md) with contact, segment, email and custom event triggers, branches, waits and conversion goals.
-- [Import contacts, save segments and schedule campaigns](docs/campaigns.md). Review recipients, compare A/B variants and measure conversions.
+- [Send campaigns](docs/campaigns.md) to Mailroom contacts, a one-time CSV or [subscribers from your application](docs/campaign-audiences.md). Review recipients, compare A/B variants and measure conversions.
 - [Compose and triage inbox mail](docs/inbox-tools.md) with attachments, assignments, shared notes, drafts, saved replies and optional AI assistance.
 - [Manage project roles and integrations](docs/platform.md), including optional tracking, signed webhooks, Resend, Stripe events, signup forms and website chat.
 - Manage topic preferences and handle delivery reports, bounces and complaints from SES through SNS.

@@ -129,6 +129,22 @@ export function bindPageEditors(content: HTMLElement, signal: AbortSignal) {
     key.addEventListener('invalid', () => { settings.open = true; }, { signal });
     preview();
   }
+  const campaign = content.querySelector<HTMLFormElement>('[data-campaign-form]');
+  if (campaign) {
+    const review = campaign.querySelector<HTMLButtonElement>('[data-review]')!;
+    const unavailable = review.disabled;
+    const showAudience = () => {
+      const source = String(new FormData(campaign).get('source') || 'contacts');
+      for (const section of campaign.querySelectorAll<HTMLElement>('[data-source]')) {
+        section.hidden = !section.dataset.source!.split(' ').includes(source);
+        if (section instanceof HTMLFieldSetElement) section.disabled = section.hidden;
+      }
+      review.disabled = unavailable || (source === 'app' && !!campaign.querySelector('[data-setup-required]'));
+    };
+    campaign.addEventListener('mailroom-select', showAudience, { signal });
+    campaign.addEventListener('change', showAudience, { signal });
+    showAudience();
+  }
   const topic = content.querySelector<HTMLElement>('[data-template-topic]');
   const template = topic?.closest('form');
   if (topic && template) {

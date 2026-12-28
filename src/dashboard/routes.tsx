@@ -1763,11 +1763,11 @@ dash.get('/p/:slug/contacts', async (c) => {
   const q = (c.req.query('q') || '').trim();
   const rows = (
     await (q
-      ? c.env.DB.prepare('SELECT * FROM contacts WHERE product_id = ? AND (email LIKE ? OR external_id = ?) ORDER BY updated_at DESC LIMIT 100').bind(p.id, `%${q}%`, q)
-      : c.env.DB.prepare('SELECT * FROM contacts WHERE product_id = ? ORDER BY updated_at DESC LIMIT 100').bind(p.id)
+      ? c.env.DB.prepare('SELECT * FROM contacts WHERE product_id = ? AND campaign_only=0 AND (email LIKE ? OR external_id = ?) ORDER BY updated_at DESC LIMIT 100').bind(p.id, `%${q}%`, q)
+      : c.env.DB.prepare('SELECT * FROM contacts WHERE product_id = ? AND campaign_only=0 ORDER BY updated_at DESC LIMIT 100').bind(p.id)
     ).all<ContactRow>()
   ).results;
-  const total = await c.env.DB.prepare('SELECT count(*) n FROM contacts WHERE product_id = ?').bind(p.id).first<number>('n') ?? 0;
+  const total = await c.env.DB.prepare('SELECT count(*) n FROM contacts WHERE product_id = ? AND campaign_only=0').bind(p.id).first<number>('n') ?? 0;
   return DetailPage(c, productNav(p, 'contacts'), {
     title: 'Contacts',
     metadata: <><Badge>{total} {total === 1 ? 'contact' : 'contacts'}</Badge><span>Mailroom adds contacts from events and email sends.</span></>,

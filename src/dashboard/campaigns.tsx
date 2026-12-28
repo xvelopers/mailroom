@@ -13,6 +13,8 @@ import { exportContacts, importContacts, MAX_CSV } from '../services/contactCsv'
 import { listEventTypes } from '../services/events';
 import { activities, audience, listSegments, previewSegment, saveSegment, type Filters } from '../services/segments';
 import { listTemplates, listTopics, listVariants, renderVariant, requireTemplate } from '../services/templates';
+import { integration } from '../services/integrations';
+import type { ExternalAudience } from '../services/campaignAudience';
 import { contactPath } from './contact-timeline';
 import { DetailPage, form, go, productNav, requirePageProject, str, type C, type DashEnv } from './routes';
 import { ResourceSheet } from './resource-sheet';
@@ -255,21 +257,40 @@ async function newCampaign(c: C, p: Product) {
   ]);
   const names = [...new Set(variants.map(v => v.variant))];
   const selected = audience(segments, c.req.query('segment') || '');
+  const app = integration(c.env, p.id).audience;
   const options: [string, string][] = names.map(name => [name, name + ' · ' + variants.filter(v => v.variant === name).map(v => v.locale).join(', ')]);
   return DetailPage(c, productNav(p, 'campaigns'), {
     title: 'New campaign',
     back: { href: selected.id ? root + '?segment=' + selected.id : root, label: 'Back to campaigns' },
     metadata: <><Badge>{template.name}</Badge><span>{template.topic || 'All updates'}</span></>,
     children: (
-      <form method="post" action={root} className="space-y-5">
+      <form method="post" action={root} encType="multipart/form-data" data-campaign-form="" className="space-y-5">
         <input type="hidden" name="nonce" value={newId('draft')} />
         <input type="hidden" name="template" value={template.key} />
         <div className={grid}>
           <Labeled id="name" label="Campaign name" help="An internal name for reports. Recipients see the subject in the template.">
             <Input id="name" name="name" required maxLength={100} placeholder="Monthly product news" />
           </Labeled>
-          <Choices id="segment" label="Audience" help="Pick a saved segment or review all contacts. Only recipients eligible at review can receive this email."
-            options={segments.map(s => [s.id, s.name])} empty="All contacts" value={selected.id} />
+          <Choices id="source" label="Audience source" value="contacts" help="Use saved contacts, upload a one-time list or fetch subscribers from your application. Review locks the recipient list for this draft."
+            options={[['contacts', 'Mailroom contacts'], ['csv', 'Upload CSV'], ['app', 'Connected application']]} />
+          <fieldset data-source="contacts" className="min-w-0">
+            <Choices id="segment" label="Audience" help="Pick a saved segment or review all contacts. Only recipients eligible at review can receive this email."
+              options={segments.map(s => [s.id, s.name])} empty="All contacts" value={selected.id} />
+          </fieldset>
+          <fieldset hidden disabled data-source="csv" className="min-w-0">
+            <Labeled id="recipients" label="Recipient file" help="Use a UTF-8 CSV with an email header. Include locale or columns such as first_name for personalization. External IDs are ignored.">
+              <Input type="file" id="recipients" name="file" accept=".csv,text/csv" required />
+            </Labeled>
+          </fieldset>
+          <fieldset hidden disabled data-source="app" className="min-w-0">
+            <Field>
+              <FieldLabel>Connected application</FieldLabel>
+              {app ? <p className="text-sm break-all">{new URL(app.url).hostname}</p> :
+                <p className={muted} data-setup-required="">Setup required. {canManageProject(c)
+                  ? <a className={link} href={projectPath(p.slug, 'integrations') + '#campaign-audience'}>Connect an application</a>
+                  : 'Ask a project manager to configure the audience endpoint.'}</p>}
+            </Field>
+          </fieldset>
           <Choices id="goal" label="Conversion event" help="A matching event within seven days counts once for the most recent campaign with that goal. Leave off if you only need delivery results."
             options={goals.map(e => [e.name, e.name])} empty={goals.length ? 'No goal' : 'No events yet'} disabled={!goals.length} />
           <Choices id="a" label="Version A" help="The main template variant. Mailroom picks the closest available language for each contact."
@@ -281,6 +302,12 @@ async function newCampaign(c: C, p: Product) {
           {template.topic && <Choices id="consent" label="Topic consent" value="explicit" help="Only explicit opt-ins requires a saved subscription. Including the topic default can add people without a saved preference. Topic-only signups always need an explicit subscription."
             options={[['explicit', 'Only explicit opt-ins'], ['preferences', 'Include the topic default']]} />}
         </div>
+        <fieldset hidden disabled data-source="csv" className="min-w-0 space-y-3">
+          <p className={muted}>Include an <code>email</code> column and up to 1,000 recipients per file (1 MiB). Extra columns personalize this campaign only.</p>
+          <FieldLabel className={actions}><Checkbox name="permission" required value="1" /> Everyone in this file agreed to receive these updates.</FieldLabel>
+        </fieldset>
+        <p hidden data-source="app" className={muted}>Review fetches subscribers from your application. Mailroom checks with the app again before each delivery batch.</p>
+        <p hidden data-source="csv app" className={muted}>New addresses stay out of All contacts and flows. Mailroom keeps delivery history and unsubscribe preferences.</p>
         {names.length === 1 && <p className={muted}>
           To compare two versions, <a className={link} href={projectPath(p.slug, 'templates') + '/' + template.key} target="_blank" rel="noopener">duplicate a template variant</a> in a new tab, save it and refresh this form.
         </p>}
@@ -290,7 +317,7 @@ async function newCampaign(c: C, p: Product) {
           <InfoTip label="Email tracking" text="Enable only with permission. Mailroom adds an image and tracks eligible links to your site. Image blocking and automated scans can affect results." />
         </div>
         <p className={muted}>Review saves the selected versions and recipients in a draft. No email goes out until you schedule it.</p>
-        <Button type="submit" disabled={!names.length}>Review recipients</Button>
+        <Button type="submit" data-review="" disabled={!names.length}>Review recipients</Button>
       </form>
     ),
   });
@@ -393,6 +420,7 @@ async function campaignDetail(c: C, p: Product, id: string) {
           <Badge>Tracking {campaign.track ? 'on' : 'off'}</Badge>
           {campaign.goal && <Badge>Goal · {campaign.goal}</Badge>}
         </div>
+        {campaign.status === 'running' && campaign.audience_error && <p role="status" className="text-sm text-destructive">{campaign.audience_error}</p>}
         {filters && <p className={muted}>{filters}</p>}
         {reasons.length > 0 && <p className={muted}>
           {reasons.map(r => r.reason + ' · ' + r.count).join('   /   ')}
@@ -510,13 +538,28 @@ export function registerCampaigns(dash: Hono<DashEnv>) {
   dash.get(campaigns, async c => campaignIndex(c, await project(c)));
   dash.get(campaigns + '/new', async c => newCampaign(c, await project(c)));
   dash.get(campaigns + '/:id', async c => campaignDetail(c, await project(c), c.req.param('id')!));
-  dash.post(campaigns, async c => {
+  dash.post(campaigns, bodyLimit({ maxSize: MAX_CSV + 16384 }), async c => {
     const p = await project(c);
     const root = projectPath(p.slug, 'campaigns');
-    const f = await form(c);
+    if (!canEdit(c)) return c.text('Editor access required', 403);
+    const f = await c.req.parseBody({ all: true });
     return action(c, root, async () => {
-      if (typeof f.segment !== 'string') throw new HttpError(400, 'Choose an audience.');
+      let external: ExternalAudience | undefined;
+      const source = f.source ?? 'contacts';
+      if (source !== 'csv' && f.file) throw new HttpError(400, 'Select Upload CSV to use a file.');
+      if (source === 'csv') {
+        if (f.permission !== '1') throw new HttpError(400, 'Confirm permission to email this audience.');
+        if (!f.file || typeof f.file === 'string' || Array.isArray(f.file) || !f.file.size) throw new HttpError(400, 'Choose a CSV file.');
+        try {
+          external = { kind: 'csv', csv: new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(await f.file.arrayBuffer()) };
+        } catch { throw new HttpError(400, 'Upload a UTF-8 CSV file.'); }
+      } else if (source === 'app') {
+        external = { kind: 'app' };
+      } else if (source !== 'contacts' || typeof f.segment !== 'string') {
+        throw new HttpError(400, 'Choose an audience.');
+      }
       const { id, created } = await createCampaign(c.env, p, {
+        external,
         nonce: str(f.nonce), explicit: f.consent !== 'preferences',
         name: str(f.name).trim(), segment: str(f.segment), template: str(f.template), a: str(f.a),
         b: str(f.b), goal: str(f.goal), track: str(f.track) === '1',

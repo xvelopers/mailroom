@@ -9,6 +9,7 @@ import { Textarea } from './ui/textarea';
 import { Field, FieldLabel } from './ui/field';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { DetailBlock } from './detail-layout';
+import { projectPath } from './shell';
 import { DetailPage, productNav, requirePageProject, form, go, str, type DashEnv } from './routes';
 import { features } from '../services/delivery';
 import { integration, billingEvents } from '../services/integrations';
@@ -349,6 +350,12 @@ export function registerPlatform(dash: Hono<DashEnv>) {
                 stripe.{name}
               </code>
             ))}
+          </DetailBlock>
+          <DetailBlock id="campaign-audience" title="Campaign audience" help="Fetch a one-time audience at review and check consent again at delivery. Your application controls who qualifies.">
+            <Badge>{configured.audience ? new URL(configured.audience.url).hostname : 'Setup required'}</Badge>
+            <p className="text-sm text-muted-foreground">Add an <code>audience</code> object for this project in the <code>MAILROOM_INTEGRATIONS</code> Worker secret. Set <code>url</code> to the HTTPS endpoint and <code>token</code> to a dedicated bearer token of at least 32 characters.</p>
+            <p className="text-sm text-muted-foreground">The endpoint handles two POST actions, <code>list</code> for subscribers and <code>check</code> for current consent.</p>
+            <a className="text-sm underline underline-offset-4" href={projectPath(p.slug, 'campaigns')}>Go to campaigns</a>
           </DetailBlock>
           <DetailBlock title="Embed on your site">
             {(['signup', 'chat'] as const).map(kind => {

@@ -4,7 +4,8 @@ import { hmac, HttpError, now, normalizeEmail } from '../lib/util';
 import { features } from './delivery';
 import { trackEvent } from './sequences';
 
-type Integration = { url?: string; secret?: string; stripe?: string };
+export type AudienceConnection = { url: string; token: string };
+type Integration = { url?: string; secret?: string; stripe?: string; audience?: AudienceConnection };
 /** Operators explicitly pin destinations and signing secrets in a Worker secret.
  * Dashboard input, API keys and incoming events can never change a fetch destination.
  */
@@ -24,6 +25,14 @@ export function integration(env: Env, productId: string): Integration {
       if (url.protocol === 'https:' && !url.username && !url.password) {
         config.url = url.href;
         config.secret = value.secret;
+      }
+    }
+    const app = value.audience;
+    if (typeof app?.url === 'string' && URL.canParse(app.url) &&
+        typeof app.token === 'string' && /^[!-~]{32,512}$/.test(app.token)) {
+      const url = new URL(app.url);
+      if (url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash) {
+        config.audience = { url: url.href, token: app.token };
       }
     }
     return config;

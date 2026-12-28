@@ -38,14 +38,16 @@ export async function upsertContact(env: Env, productId: string, input: ContactI
   const attrs = input.attributes ? JSON.stringify({ ...parseJson(c.attributes, {}), ...input.attributes }) : c.attributes;
   const next = {
     ...c,
+    campaign_only: 0,
+    explicit_topics_only: c.campaign_only && options.explicitTopicsOnCreate ? 1 : c.explicit_topics_only ?? 0,
     external_id: externalId ?? c.external_id,
     email: email ?? c.email,
     locale: input.locale === undefined ? c.locale : input.locale,
     attributes: attrs,
   };
-  if (next.email !== c.email || next.external_id !== c.external_id || next.locale !== c.locale || next.attributes !== c.attributes) {
-    await env.DB.prepare('UPDATE contacts SET external_id=?, email=?, locale=?, attributes=?, updated_at=? WHERE id=?')
-      .bind(next.external_id, next.email, next.locale, next.attributes, t, c.id)
+  if (c.campaign_only || next.email !== c.email || next.external_id !== c.external_id || next.locale !== c.locale || next.attributes !== c.attributes) {
+    await env.DB.prepare('UPDATE contacts SET external_id=?, email=?, locale=?, attributes=?, campaign_only=0, explicit_topics_only=max(explicit_topics_only,?), updated_at=? WHERE id=?')
+      .bind(next.external_id, next.email, next.locale, next.attributes, next.explicit_topics_only, t, c.id)
       .run();
   }
   return next;

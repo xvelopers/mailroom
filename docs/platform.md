@@ -63,6 +63,10 @@ Copy the project ID shown in **Integrations → Connection details**. Store the 
 
 The URL and signing secret belong to your application. The Stripe value is the endpoint signing secret. Never put secrets into the repository, public build variables, embed code or a dashboard form. Once the necessary secret fields are present, enable each integration independently in the project.
 
+### Campaign audience
+
+Add an optional [audience connection](campaign-audiences.md) under the same project ID. The campaign picker shows the configured hostname. The bearer token stays in the Worker secret.
+
 ### Signed delivery webhooks
 
 Select **Send signed delivery webhooks**. Mailroom queues status changes for real messages, including suppressions. The JSON body contains an event ID, a type such as `message.sent`, a `message_id` and `created_at` in Unix milliseconds. It omits recipient addresses, subjects and bodies.

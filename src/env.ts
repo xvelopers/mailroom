@@ -104,6 +104,7 @@ export interface Contact {
   attributes: string;
   unsubscribed_all: number;
   explicit_topics_only?: number;
+  campaign_only?: number;
 }
 
 export interface Sequence {

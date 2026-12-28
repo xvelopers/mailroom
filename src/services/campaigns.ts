@@ -1,5 +1,6 @@
 import type { Contact, Env, Product, Template, TemplateVariant } from '../env';
 import { HttpError, now, sha256 } from '../lib/util';
+import { recheckAudience, snapshotAudience, type AudienceRow, type ExternalAudience } from './campaignAudience';
 import { requireDeclared } from './events';
 import { getProductById } from './products';
 import { audience, exclusions, listSegments, segmentQuery, type Filters } from './segments';
@@ -10,6 +11,8 @@ interface Content {
   template: Template;
   variants: TemplateVariant[];
   explicit?: boolean;
+  source?: 'app' | 'csv';
+  endpoint?: string;
 }
 
 export interface Campaign {
@@ -26,6 +29,7 @@ export interface Campaign {
   track: number;
   status: 'draft' | 'scheduled' | 'running' | 'completed' | 'cancelled';
   scheduled_at: number | null;
+  audience_error: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -53,6 +57,7 @@ interface Draft {
   goal: string;
   track: boolean;
   explicit: boolean;
+  external?: ExternalAudience;
 }
 
 export async function createCampaign(env: Env, p: Product, input: Draft) {
@@ -66,15 +71,23 @@ export async function createCampaign(env: Env, p: Product, input: Draft) {
     throw new HttpError(400, 'Choose an existing variant and a different second variant for a split test.');
   }
   const explicit = Boolean(template.topic && input.explicit);
-  const content = JSON.stringify({ template: { ...template, sample_data: '{}' }, variants, explicit });
-  if (new TextEncoder().encode(content).length > 1_500_000) throw new HttpError(400, 'Shorten the template before scheduling.');
-  const segment = audience(await listSegments(env, p.id), input.segment);
-  const t = now();
-  // Replaying the same form must reopen the original snapshot, including its
-  // randomized split. A fresh form or changed inputs create a distinct draft.
+  const external = input.external;
+  if (external && input.segment) throw new HttpError(400, 'Choose just one audience source.');
+  // A retry reopens the original snapshot, even if the app audience has changed.
   const id = 'cmp_' + (await sha256(JSON.stringify([p.id, input]))).slice(0, 32);
+  if (await env.DB.prepare('SELECT 1 FROM campaigns WHERE id=? AND product_id=?').bind(id, p.id).first()) return { id, created: false };
+  const snapshot = external ? await snapshotAudience(env, p.id, template.topic, external) : null;
+  const content = JSON.stringify({ template: { ...template, sample_data: '{}' }, variants, explicit,
+    source: external?.kind, endpoint: snapshot?.endpoint });
+  if (new TextEncoder().encode(content).length > 1_500_000) throw new HttpError(400, 'Shorten the template before scheduling.');
+  const segment = snapshot ? { name: snapshot.name, filters: '{}' } : audience(await listSegments(env, p.id), input.segment);
+  const t = now();
   const filter = segmentQuery(p, JSON.parse(segment.filters), t);
   const blocked = exclusions(template.topic, explicit);
+  const recipients = snapshot
+    ? `SELECT c.id,c.email,j.value AS data,COALESCE(j.value->>'$.excluded',${blocked.sql}) AS reason
+       FROM json_each(?) j JOIN contacts c ON c.product_id=? AND c.email=(j.value->>'$.email')`
+    : `SELECT c.id,c.email,NULL AS data,${blocked.sql} AS reason FROM contacts c WHERE ${filter.where}`;
   // One transaction fixes the exact audience, exclusions and assignment shown at review.
   // Random ordering within each partition balances eligible arms to within one person.
   const statements = [
@@ -82,11 +95,16 @@ export async function createCampaign(env: Env, p: Product, input: Draft) {
       (id,product_id,name,segment_name,filters,template_key,content,variant_a,variant_b,goal,track,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(id, p.id, input.name, segment.name, segment.filters, template.key, content, input.a, input.b || null, input.goal || null, Number(input.track), t, t),
-    env.DB.prepare(`INSERT INTO campaign_recipients (campaign_id,contact_id,email,variant,status,reason)
+    // A one-time identity supports opt-outs without editing an existing profile
+    // or joining the saved audience. Keep personalization on this draft only.
+    ...(snapshot ? [env.DB.prepare(`INSERT INTO contacts(id,product_id,email,created_at,updated_at,campaign_only)
+      SELECT 'con_'||lower(hex(randomblob(10))),?,value->>'$.email',?,?,1 FROM json_each(?) WHERE true
+      ON CONFLICT(product_id,email) DO NOTHING`).bind(p.id, t, t, snapshot.json)] : []),
+    env.DB.prepare(`INSERT INTO campaign_recipients (campaign_id,contact_id,email,variant,status,reason,audience_data)
       SELECT ?,id,email,${input.b ? 'CASE WHEN row_number() OVER (PARTITION BY reason IS NULL ORDER BY random()) % 2=1 THEN ? ELSE ? END' : '?'},
-        CASE WHEN reason IS NULL THEN 'pending' ELSE 'excluded' END,reason
-      FROM (SELECT c.id,c.email,${blocked.sql} AS reason FROM contacts c WHERE ${filter.where})`)
-      .bind(id, input.a, ...(input.b ? [input.b] : []), ...blocked.args, ...filter.args),
+        CASE WHEN reason IS NULL THEN 'pending' ELSE 'excluded' END,reason,data
+      FROM (${recipients})`)
+      .bind(id, input.a, ...(input.b ? [input.b] : []), ...blocked.args, ...(snapshot ? [snapshot.json, p.id] : filter.args)),
   ];
   try {
     await env.DB.batch(statements);
@@ -127,6 +145,7 @@ export async function cancelCampaign(env: Env, pid: string, id: string) {
 
 interface Recipient {
   contact_id: string;
+  audience_data?: string | null;
   email: string;
   variant: string;
   status: string;
@@ -187,7 +206,7 @@ export async function campaignMetrics(env: Env, c: Campaign) {
     .bind(c.product_id, c.id).all<Metrics>()).results;
 }
 
-async function dispatch(env: Env, p: Product, campaign: Campaign, content: Content, filters: Filters, r: Recipient) {
+async function dispatch(env: Env, p: Product, campaign: Campaign, content: Content, filters: Filters, r: Recipient, permitted: boolean) {
   // Always claim before contacting SES. Concurrent cron invocations and cancellation
   // cannot claim a pending recipient twice, even if a network response is lost.
   const claim = await env.DB.prepare(`UPDATE campaign_recipients SET status='sending',claimed_at=?
@@ -195,7 +214,7 @@ async function dispatch(env: Env, p: Product, campaign: Campaign, content: Conte
     AND EXISTS (SELECT 1 FROM campaigns WHERE id=? AND status='running')`)
     .bind(now(), campaign.id, r.contact_id, campaign.id).run();
   if (!claim.meta.changes) return false;
-  const filter = segmentQuery(p, filters);
+  const filter = content.source ? { where: 'c.product_id=?', args: [p.id] } : segmentQuery(p, filters);
   const blocked = exclusions(content.template.topic, content.explicit);
   const contact = await env.DB.prepare(`SELECT c.* FROM contacts c WHERE c.id=? AND c.email=? AND ${filter.where}
     AND (${blocked.sql}) IS NULL AND EXISTS (SELECT 1 FROM campaigns WHERE id=? AND status='running')`)
@@ -203,8 +222,14 @@ async function dispatch(env: Env, p: Product, campaign: Campaign, content: Conte
   let status = 'suppressed';
   let reason: string | null = 'No longer eligible';
   let message: string | null = null;
-  if (contact) {
+  if (contact && permitted) {
     try {
+      if (r.audience_data) {
+        const row: AudienceRow = JSON.parse(r.audience_data);
+        contact.locale = row.locale || contact.locale;
+        contact.attributes = JSON.stringify({ ...JSON.parse(contact.attributes), ...row.attributes,
+          email: contact.email, id: contact.external_id });
+      }
       const result = await sendEmail(env, p, {
         template: campaign.template_key, campaignContent: content, contact,
         variant: r.variant, track: Boolean(campaign.track),
@@ -243,13 +268,25 @@ export async function processCampaigns(env: Env) {
   if (!p) return 0;
   const content: Content = JSON.parse(campaign.content);
   const filters: Filters = JSON.parse(campaign.filters);
-  const pending = (await env.DB.prepare(`SELECT contact_id,email,variant FROM campaign_recipients
+  const pending = (await env.DB.prepare(`SELECT contact_id,email,variant,audience_data FROM campaign_recipients
     WHERE campaign_id=? AND status='pending' ORDER BY contact_id LIMIT ?`)
     .bind(campaign.id, BATCH_SIZE).all<Recipient>()).results;
+  let eligible: Set<string> | undefined;
+  if (content.source === 'app' && pending.length) {
+    try {
+      eligible = await recheckAudience(env, p.id, content.endpoint!, content.template.topic, pending.map(r => r.email));
+    } catch {
+      // No claims were made. Retry the consent check on a later cron tick.
+      await env.DB.prepare("UPDATE campaigns SET audience_error=? WHERE id=? AND status='running'")
+        .bind('Waiting for the connected app to confirm subscriptions. Mailroom will retry automatically.', campaign.id).run();
+      return 0;
+    }
+    if (campaign.audience_error) await env.DB.prepare('UPDATE campaigns SET audience_error=NULL WHERE id=?').bind(campaign.id).run();
+  }
   let processed = 0;
   for (const recipient of pending) {
     if (processed) await new Promise(resolve => setTimeout(resolve, 1050));
-    if (now() - t > 50_000 || !await dispatch(env, p, campaign, content, filters, recipient)) break;
+    if (now() - t > 50_000 || !await dispatch(env, p, campaign, content, filters, recipient, !eligible || eligible.has(recipient.email))) break;
     processed++;
   }
   await env.DB.prepare(`UPDATE campaigns SET status='completed',updated_at=? WHERE id=? AND status='running'

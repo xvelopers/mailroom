@@ -37,7 +37,7 @@ function csvRows(csv: string) {
   return rows;
 }
 
-function readContacts(csv: string) {
+export function readContacts(csv: string) {
   if (new TextEncoder().encode(csv).length > MAX_CSV || csv.includes('\0')) {
     throw new HttpError(400, 'Upload a UTF-8 CSV file of up to 1 MiB.');
   }
@@ -98,6 +98,7 @@ export async function importContacts(env: Env, pid: string, csv: string, allowEx
       SELECT value->>'$.id', ?, value->>'$.email', value->>'$.external', value->>'$.locale',
         value->'$.attributes', value->>'$.unsubscribed', value->>'$.explicit', ?, ? FROM json_each(?) WHERE true
       ON CONFLICT(product_id,email) DO UPDATE SET
+        campaign_only=0,
         email=CASE WHEN contacts.external_id IS NOT NULL AND excluded.external_id IS NOT NULL
           AND contacts.external_id<>excluded.external_id THEN NULL ELSE contacts.email END,
         external_id=COALESCE(contacts.external_id,excluded.external_id),

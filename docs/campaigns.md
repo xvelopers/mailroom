@@ -8,10 +8,26 @@ After [starting the local demo](../README.md), open **Fieldwork**. Hover, focus 
 
 1. In **Templates → Welcome email**, choose **Duplicate variant**. Keep the language, name the copy `short`, change its subject and choose **Save variant**. The original stays available as `default`.
 2. In **Segments → New segment**, name the segment “Trial accounts”. Set **Contact attribute** to `plan` and **Equals** to `trial`. Choose **Save and preview**. Two sample contacts match in a fresh demo.
-3. Choose **Use in campaign**, select **Welcome email**, then **New campaign**. Name the campaign, choose `short` for **Version B** and `workspace.created` for the conversion event.
+3. Choose **Use in campaign**, select **Welcome email**, then **Continue**. Name the campaign, choose `short` for **Version B** and `workspace.created` for the conversion event.
 4. Choose **Review recipients**. Check the two sample messages, version assignments and delivery estimate. Stop here for a dry run. The campaign stays in draft until you schedule it.
 
 The preview uses a fictional contact named Alex. Other personal fields may be blank. **Show template variables** reveals the original text. **Send test** in the template editor delivers a real email using the saved version. Test addresses stay out of the contact list unless added separately.
+
+## Choose an audience
+
+Open **Campaigns → New campaign**, choose an updates template and click **Continue**. Choose **Audience source** before reviewing the draft.
+
+| Source | Who is included |
+| --- | --- |
+| Mailroom contacts | All saved contacts or a saved segment, subject to delivery checks |
+| Upload CSV | Only the addresses in a UTF-8 file with an `email` header, up to 1,000 recipients and 1 MiB |
+| Connected application | Subscribers returned by your [authenticated audience endpoint](campaign-audiences.md), checked again before each batch |
+
+For a one-time CSV, confirm that these people agreed to receive updates. Optional `locale`, `attributes` and extra columns such as `first_name` personalize this campaign. Mailroom ignores external IDs and excludes rows marked unsubscribed, suppressed or topic-only in the file. Duplicate addresses or invalid rows reject the entire upload.
+
+Mailroom saves the reviewed addresses and personalization with the campaign. New addresses have a record for delivery history and unsubscribe links. They stay out of **All contacts**, exports, segments and automatic flows until added through a regular contact import, signup or app sync. An existing contact keeps their saved attributes and preferences. Importing the same address later preserves its opt-outs.
+
+For both external sources, Mailroom still applies its own topic preferences and suppressions. A template with **Only explicit opt-ins** requires an existing subscription to that topic in Mailroom. For a general announcement, choose an updates template without a topic. Use templates without signed login links for people with no linked application user ID.
 
 ## Import contacts
 
@@ -44,7 +60,7 @@ Choose **New segment**, name the audience and add filters. Each contact must mat
 ## Review and schedule
 
 1. Prepare an **updates** template. Check its topic, sender, languages and test results. Authentication templates are excluded.
-2. Pick the template under **Campaigns** and select **New campaign**. Choose the audience and version A. For templates with a topic, the form defaults to **Only explicit opt-ins**. Choose **Include the topic default** only if you have permission to reach contacts covered by the default. Topic-only contacts always need an explicit subscription and never receive campaigns without a topic.
+2. Select **New campaign**, choose a template and click **Continue**. Choose the audience and version A. For templates with a topic, the form defaults to **Only explicit opt-ins**. Choose **Include the topic default** only if you have permission to reach contacts covered by the default. Topic-only contacts always need an explicit subscription and never receive campaigns without a topic.
 3. Optionally select a distinct version B for a random 50/50 split. A split needs at least two eligible contacts. You can also select a declared conversion event and opt into HTML tracking where appropriate.
 4. Select **Review recipients**. Mailroom saves the chosen content, filters, audience and version assignments in a draft. The review shows the subject and text for each version, exclusions and paginated recipients. Sending the same form twice reopens the existing draft. For changes, cancel the draft and prepare a new one.
 5. Confirm the review and choose a UTC start time. A blank start time queues the campaign for the next cron run. Repeated scheduling requests keep the original start time.
