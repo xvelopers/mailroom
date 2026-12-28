@@ -3,7 +3,7 @@ import { Input } from './ui/input';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { AtSign, Circle, CircleCheck, Braces, Eye, Inbox as InboxIcon, Mail, MessagesSquare, Paperclip, Search, SlidersHorizontal, Tag, Users, Workflow, Zap } from 'lucide-react';
+import { AtSign, Circle, CircleCheck, Braces, Eye, Inbox as InboxIcon, Mail, MessagesSquare, Paperclip, Search, SlidersHorizontal, Tag, Workflow, Zap } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import type { Env, Product, Stream } from '../env';
@@ -1542,6 +1542,12 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
   const flow: SequenceFlowProps = {
     action: base,
     revision: s.updated_at,
+    project: `/p/${p.slug}`,
+    flowKey: s.key,
+    updated: ago(s.updated_at),
+    entry: s.entry,
+    after: s.resume_completed ? 'resume' : s.allow_reenroll ? 'reenroll' : 'none',
+    notice: flash(c),
     recent,
     stats,
     goal,
@@ -1573,64 +1579,8 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
     </>
   );
   const body = (
-    <div className="flow-workspace">
-      <section className="relative min-h-0 min-w-0 overflow-hidden" aria-label="Flow canvas" data-sequence-flow={JSON.stringify(flow)}>
-        <SequenceFlow {...flow} />
-      </section>
-      <aside className="flex min-h-0 min-w-0 flex-col border-t bg-background @min-[38rem]/detail:border-t-0 @min-[38rem]/detail:border-l" aria-labelledby="sequence-settings">
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-          <SlidersHorizontal className="size-4 text-muted-foreground" />
-          <h2 className="text-sm! font-medium! tracking-normal!" id="sequence-settings">Flow settings</h2>
-          <InfoTip label="Saving and activation" text="Save before activating. Saving an active flow can change remaining steps for current runs. Pausing stops new runs and sends. Wait deadlines keep running and stop events still apply." />
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <div className="grid gap-4 p-4">
-            <Flash {...flash(c)} />
-            <TriggerPicker options={options} project={`/p/${p.slug}`} current={s.trigger_event} />
-            <Field>
-              <FieldLabel htmlFor="sequence-exits" help="Separate event names with commas. Any of these events ends a run, even while paused. Choose different events for wait steps.">Stops on events</FieldLabel>
-              <Input id="sequence-exits" form="seq-form" name="exit_events" defaultValue={flow.exitEvents.join(', ')}
-                placeholder="user.upgraded" list="sequence-events" />
-              <datalist id="sequence-events">{options.events.map(event => <option key={event} value={event} />)}</datalist>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="sequence-goal" help="Track one conversion per enrollment within 30 days. Each run keeps its original goal. Add the event to stop events to end the flow too.">Conversion goal</FieldLabel>
-              <FormSelect id="sequence-goal" form="seq-form" name="goal_event" defaultValue={s.goal_event ?? ''}>
-                <option value="">No goal</option>
-                {options.events.map(event => <option key={event} value={event}>{event}</option>)}
-              </FormSelect>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="sequence-entry" help="Once keeps one run per contact unless you allow a restart. Every time starts a separate run for each event, so emails can overlap.">Runs</FieldLabel>
-              <FormSelect id="sequence-entry" form="seq-form" name="entry" defaultValue={s.entry}>
-                <option value="once">Once per contact</option>
-                <option value="every_time">Every time the trigger fires</option>
-              </FormSelect>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="sequence-after" help="Continuing can send newly added emails to contacts who already finished. Restart applies only to Once per contact.">After finishing</FieldLabel>
-              <FormSelect id="sequence-after" form="seq-form" name="after" defaultValue={s.resume_completed ? 'resume' : s.allow_reenroll ? 'reenroll' : 'none'}>
-                <option value="none">Keep completed runs closed</option>
-                <option value="resume">Continue with steps added later</option>
-                <option value="reenroll">Restart on the next trigger</option>
-              </FormSelect>
-            </Field>
-
-          </div>
-          {s.trigger_event === '@manual' && <DetailBlock title="Enroll a contact" icon={Users} help="Only an existing contact can enter. The saved flow and subscription rules apply.">
-            {s.status === 'active' ? (
-              <form method="post" action={base + '/enroll'} className="grid gap-3" data-confirm="Enroll this contact in the live flow? This can send real emails.">
-                <Input type="email" name="email" aria-label="Contact email" placeholder="Contact email" required />
-                <Button type="submit" variant="outline">Enroll contact</Button>
-              </form>
-            ) : <p className="text-xs text-muted-foreground">Activate this flow to enroll contacts manually.</p>}
-          </DetailBlock>}
-          <div className="flex flex-wrap justify-between gap-2 border-t px-4 py-3 text-xs text-muted-foreground">
-            <span className="font-mono" title="Flow key">{s.key}</span>
-            <time dateTime={new Date(s.updated_at).toISOString()}>Updated {ago(s.updated_at)}</time>
-          </div>
-        </div>
-      </aside>
+    <div className="flow-workspace" data-sequence-flow={JSON.stringify(flow)}>
+      <SequenceFlow {...flow} />
     </div>
   );
   return Page(c, `${s.name} · ${p.name}`, productNav(p, 'sequences'), body, {

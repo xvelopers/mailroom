@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { readTrigger, triggers, type FlowOptions, type TriggerKind } from '../lib/flow-trigger';
 import { Button } from './ui/button';
 import { Field, FieldLabel } from './ui/field';
@@ -8,15 +8,7 @@ import { SelectField } from './ui/select-field';
 export type FlowStartProps = { options: FlowOptions; current?: string; project: string };
 const keyPattern = '[a-zA-Z0-9][a-zA-Z0-9._\\-]*';
 
-export function FlowStart({ options, current, project, changed }: FlowStartProps & { changed?: () => void }) {
-  const root = useRef<HTMLDivElement & EventTarget>(null);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    const element = root.current;
-    const show = () => setOpen(true);
-    element?.addEventListener('edit-trigger', show);
-    return () => element?.removeEventListener('edit-trigger', show);
-  }, []);
+export function FlowStart({ options, current, project, changed }: FlowStartProps & { changed?: (raw: string) => void }) {
   const initial = readTrigger(current || '@manual');
   const [kind, setKind] = useState(initial.kind);
   const [target, setTarget] = useState(initial.target);
@@ -39,11 +31,11 @@ export function FlowStart({ options, current, project, changed }: FlowStartProps
   const scheduledAt = date === initialDate ? initial.time : date ? Date.parse(date + 'Z') : 0;
   const raw = kind === 'event' ? (target.startsWith('@') ? '' : target) : '@' + kind + (choices ? ':' + target : '') +
     (kind === 'date' ? ':' + scheduledAt : '');
-  useEffect(() => { changed?.(); }, [raw, changed]);
+  useEffect(() => { changed?.(raw); }, [raw, changed]);
   const missing = choices && !choices.some(option => option.value === target);
-  const valid = (!choices || !missing || (declare && target.trim())) && (kind !== 'date' || date);
+  const valid = (!choices || !missing || (declare && new RegExp('^' + keyPattern + '$').test(target))) && (kind !== 'date' || date);
   return (
-    <div ref={root} className="grid min-w-0 gap-4">
+    <div className="grid min-w-0 gap-4">
       {!current && <>
         <Field>
           <FieldLabel htmlFor="field-name" help="Give this flow a name your team can find. You can rename it later.">Flow name</FieldLabel>
@@ -80,18 +72,18 @@ export function FlowStart({ options, current, project, changed }: FlowStartProps
         </Field>}
       </>}
       <Field>
-        <FieldLabel htmlFor="sequence-trigger" help={current ? triggers[kind][1] : 'Choose how people enter the flow. Changing this affects future enrollments.'}>Start when</FieldLabel>
-        <SelectField id="sequence-trigger" open={open} onOpenChange={setOpen} value={kind} onValueChange={value => {
+        <FieldLabel htmlFor="sequence-trigger" help="Choose how people enter the flow. Changes apply to future enrollments.">Start when</FieldLabel>
+        <SelectField id="sequence-trigger" value={kind} onValueChange={value => {
           setKind(value as TriggerKind);
           setTarget('');
           setDeclare(value === 'event' && !events.length);
         }} options={Object.entries(triggers).map(([value, [label]]) => ({ value, label }))} />
-        {!current && <p className="text-xs leading-relaxed text-muted-foreground">{triggers[kind][1]}</p>}
+        <p className="text-xs leading-relaxed text-muted-foreground">{triggers[kind][1]}</p>
       </Field>
       {choices && <Field>
         <FieldLabel htmlFor="flow-source">{declare ? 'New event name' : field}</FieldLabel>
         {declare ? <>
-          <Input id="flow-source" form={form} name="declare_event" required maxLength={100} pattern={keyPattern}
+          <Input id="flow-source" form={form} name="declare_event" required={!current} maxLength={100} pattern={current ? undefined : keyPattern}
             placeholder="user.signed_up" value={target} onChange={event => setTarget((event.currentTarget as unknown as { value: string }).value)} />
           {events.length > 0 && <Button type="button" className="justify-self-start" variant="link" size="sm"
             onClick={() => { setDeclare(false); setTarget(''); }}>Use existing event</Button>}
@@ -105,7 +97,7 @@ export function FlowStart({ options, current, project, changed }: FlowStartProps
       </Field>}
       {kind === 'date' && <Field>
         <FieldLabel htmlFor="flow-date" help="The scheduler checks UTC times once a minute. Only contacts matching the segment when it runs can enter.">Start time (UTC)</FieldLabel>
-        <Input form={form} id="flow-date" type="datetime-local" value={date} required onChange={event => setDate((event.currentTarget as unknown as { value: string }).value)} />
+        <Input form={form} id="flow-date" type="datetime-local" value={date} required={!current} onChange={event => setDate((event.currentTarget as unknown as { value: string }).value)} />
       </Field>}
       <input type="hidden" form={form} name="trigger_event" value={raw} data-incomplete={!valid || undefined} />
       {!current && <Button type="submit" className="justify-self-start" disabled={!valid}>Create flow</Button>}

@@ -215,6 +215,12 @@ try {
   assert.doesNotMatch(html, /id="sequence-name"|Flow view|Flow builder/);
   assert.match(html, /Flow settings/);
   assert.match(html, /Activity/);
+  // Hidden trigger controls still belong to the same save form as the general settings.
+  assert.match(html, /data-trigger-settings="" hidden=""[^>]*>[\s\S]*?id="sequence-trigger"/);
+  assert.equal(html.match(/name="trigger_event"/g)?.length, 1);
+  assert.match(html, /form="seq-form" name="trigger_event" value="ready"/);
+  assert.match(html, /name="exit_events"/);
+  assert.match(html, /name="goal_event"/);
   const props = JSON.parse(html.match(/data-sequence-flow="([^"]+)"/)[1].replaceAll('&quot;', '"'));
   assert.equal(props.goal.event, draft.goal.event);
   assert.deepEqual(props.steps, draft.steps);

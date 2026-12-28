@@ -5,7 +5,7 @@ import { bindPageEditors } from './interactions';
 import { mountInboxPush } from './inbox-push';
 import { mailQuery } from './inbox-views';
 import { formattedMail } from '../services/inboxFormat';
-import type { ObserveSequenceSettings, SequenceFlowProps } from './sequence-flow';
+import type { SequenceFlowProps } from './sequence-flow';
 
 function observeStacking(group: HTMLDivElement, divider: HTMLDivElement, setStacked: (stacked: boolean) => void) {
   const update = () => setStacked(getComputedStyle(divider).display === 'none');
@@ -268,11 +268,6 @@ export function mountDashboardPage(element: HTMLDivElement, refresh: () => Promi
     }
     bindMailList(element, signal, navigate);
     element.querySelectorAll<HTMLElement>('[data-inbox-editor]').forEach(editor => bindMailEditor(editor, signal, refresh, navigate));
-    // Snapshot the server form before shadcn replaces its native selects.
-    const original = element.querySelector<HTMLFormElement>('#seq-form');
-    const settings = () => original && JSON.stringify(['name', 'trigger_event', 'exit_events', 'goal_event', 'entry', 'after']
-      .map(key => (original.elements.namedItem(key) as HTMLInputElement | null)?.value ?? ''));
-    const saved = settings();
     mountSelects(element, roots, signal);
     if (element.querySelector('[data-inbox-push]')) {
       signal.addEventListener('abort', mountInboxPush(element), { once: true });
@@ -293,45 +288,34 @@ export function mountDashboardPage(element: HTMLDivElement, refresh: () => Promi
       const options = JSON.parse(start.dataset.flowStart);
       void import('./flow-start').then(({ FlowStart }) => {
         if (signal.aborted) return;
-        const changed = () => start.querySelector('[name="trigger_event"]')?.dispatchEvent(new Event('input', { bubbles: true }));
-        roots.push(hydrateRoot(start, <FlowStart {...options} changed={changed} />));
+        roots.push(hydrateRoot(start, <FlowStart {...options} />));
       });
     }
     const sequenceFlow = element.querySelector<HTMLElement>('[data-sequence-flow]');
     if (sequenceFlow?.dataset.sequenceFlow) {
       const props: SequenceFlowProps = JSON.parse(sequenceFlow.dataset.sequenceFlow);
-      const observeSettings: ObserveSequenceSettings = (update) => {
-        const name = document.getElementById('sequence-name');
-        const sync = () => {
-          const trigger = element.querySelector<HTMLInputElement>('[name="trigger_event"]');
-          const exits = element.querySelector<HTMLInputElement>('#sequence-exits');
-          if (trigger && exits) update(trigger.value, exits.value, settings() !== saved);
-        };
-        const onInput = ({ target }: Event) => {
-          if (target instanceof HTMLInputElement && target.form === original) sync();
-        };
+      const original = sequenceFlow.querySelector<HTMLFormElement>('#seq-form');
+      const name = document.querySelector<HTMLInputElement>('#sequence-name');
+      const observeName = (update: (changed: boolean) => void) => {
+        const sync = () => update(name?.value !== name?.defaultValue);
         name?.addEventListener('input', sync);
         name?.addEventListener('focusout', sync);
-        element.addEventListener('input', onInput);
-        element.addEventListener('mailroom-select', onInput);
         sync();
         return () => {
           name?.removeEventListener('input', sync);
           name?.removeEventListener('focusout', sync);
-          element.removeEventListener('input', onInput);
-          element.removeEventListener('mailroom-select', onInput);
         };
       };
       const status = document.querySelector<HTMLFormElement>('form[data-flow-status]');
       status?.addEventListener('submit', event => {
         if (props.active) return;
-        if (original?.dataset.unsaved || settings() !== saved) {
+        if (original?.dataset.unsaved || name?.value !== name?.defaultValue) {
           event.preventDefault();
           window.alert('Save your changes before activating this flow.');
         }
       }, { signal });
       void Promise.all([import('./sequence-flow'), import('./flow-canvas').catch(() => null)]).then(([{ SequenceFlow }, canvas]) => {
-        if (!signal.aborted) roots.push(hydrateRoot(sequenceFlow, <SequenceFlow {...props} observeSettings={observeSettings}
+        if (!signal.aborted) roots.push(hydrateRoot(sequenceFlow, <SequenceFlow {...props} observeName={observeName}
           Canvas={canvas?.FlowCanvas} unavailable={!canvas} />));
       }).catch((error: unknown) => console.error('Could not load the flow', error));
     }

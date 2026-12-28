@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { duration, operators, validateCondition, type Condition, type StepInput } from '../lib/automation';
 import { formatDelay, isKey } from '../lib/util';
 import { Alert } from './ui/alert';
@@ -18,6 +18,7 @@ type EditorProps = {
   exits: string[];
   templates: { key: string; name: string }[];
   templatesUrl: string;
+  onDirty: (dirty: boolean) => void;
   onCancel: () => void;
   onApply: (value: StepInput) => void;
   onRemove: () => void;
@@ -33,7 +34,7 @@ function displayDuration(value: string | number) {
 }
 
 export function AutomationEditor({ id, step, initialKind, initialDelay, canBranch, events, exits,
-  templates, templatesUrl, onCancel, onApply, onRemove }: EditorProps) {
+  templates, templatesUrl, onDirty, onCancel, onApply, onRemove }: EditorProps) {
   const [kind, setKind] = useState(initialKind);
   const [template, setTemplate] = useState(step?.template ?? '');
   const [variant, setVariant] = useState(step?.variant_from ?? '');
@@ -49,6 +50,9 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
   const [confirm, setConfirm] = useState(false);
   const selectedTemplate = templates.some((t) => t.key === template);
   const numeric = operator === 'gt' || operator === 'lt';
+  const draft = JSON.stringify([kind, template, variant, delay, source, field, operator, expected, event, timeout]);
+  const initial = useRef(draft);
+  useEffect(() => onDirty(initial.current !== draft), [draft, onDirty]);
 
   function apply() {
     try {
@@ -89,8 +93,8 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
 
   const label = kind === 'condition' ? 'condition' : kind === 'wait' ? 'event wait' : 'email';
   return (
-    <section id={id} aria-labelledby={id + '-heading'} className="mt-2 grid min-w-0 gap-3 border-y bg-muted/40 p-3" onKeyDown={handleKey}>
-      <h3 id={id + '-heading'} className="font-medium">{step ? 'Edit' : 'Add'} {label}</h3>
+    <section id={id} aria-labelledby={id + '-heading'} className="grid min-w-0 gap-4 p-4" onKeyDown={handleKey}>
+      <h3 id={id + '-heading'} className="sr-only">{step ? 'Edit' : 'Add'} {label}</h3>
       {!step && canBranch && (
         <Field>
           <FieldLabel htmlFor="sequence-kind" help="Send an email, choose a path based on a field, or wait for an event. Both paths rejoin at the next step.">Step type</FieldLabel>
@@ -171,15 +175,14 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
       </>}
       {error && <Alert className="text-destructive">{error}</Alert>}
       {confirm && <Alert>Removing this decision also removes both paths and their emails.</Alert>}
-      <p className="text-xs text-muted-foreground">Finish this step, then choose Save flow to keep your changes.</p>
-      <div className="flex flex-wrap justify-end gap-2">
-        {step && <Button type="button" variant="destructive" className="mr-auto"
-          onClick={() => !confirm && (step.then?.length || step.else?.length) ? setConfirm(true) : onRemove()}>
-          {confirm ? 'Remove both paths' : 'Remove ' + label}
-        </Button>}
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" className="flex-1" onClick={apply}>{step ? 'Apply changes' : 'Add ' + label}</Button>
         <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
-        <Button type="button" onClick={apply}>{step ? 'Apply changes' : 'Add ' + label}</Button>
       </div>
+      {step && <Button type="button" variant={confirm ? 'destructive' : 'ghost'} className={confirm ? '' : 'text-destructive hover:text-destructive'}
+        onClick={() => !confirm && (step.then?.length || step.else?.length) ? setConfirm(true) : onRemove()}>
+        {confirm ? 'Remove both paths' : 'Remove ' + label}
+      </Button>}
     </section>
   );
 }

@@ -18,6 +18,8 @@ type Block = Node<{
   step?: StepInput;
   slot?: Slot;
   highlighted?: boolean;
+  active?: boolean;
+  locked?: boolean;
   edit?: (button: HTMLElement) => void;
   duplicate?: () => void;
 }, 'block'>;
@@ -28,20 +30,22 @@ function BlockView({ id, data, dragging }: NodeProps<Block>) {
   return <>
     {type !== 'start' && <Handle type="target" position={Position.Top} className="opacity-0!" />}
     {type === 'end' ? (
-      <div className="flex h-full items-center justify-center gap-1.5 rounded-full border bg-background text-xs font-medium text-muted-foreground"><Check className="size-3.5" />End</div>
+      <Button type="button" className={cn('nodrag nopan pointer-events-auto h-full w-full rounded-full bg-background text-xs text-muted-foreground',
+        data.active && 'border-foreground ring-1 ring-foreground')} variant="outline" aria-pressed={data.active} aria-label="Edit end settings"
+        onClick={event => data.edit?.(event.currentTarget)}><Check className="size-3.5" />End</Button>
     ) : type === 'insert' ? (
       <div className="flex h-full flex-col items-center justify-between gap-1">
         {title && <div className="bg-background px-2 py-0.5 text-xs font-medium">{title} {detail && <span className="text-muted-foreground">· {detail}</span>}</div>}
         <Button type="button" size="icon-sm" variant="outline" id={'flow-add-' + id} aria-label={'Insert step' + (title ? ' · ' + title : '')}
-          className={cn('nodrag nopan pointer-events-auto rounded-full bg-background', data.highlighted && 'scale-125 bg-foreground text-background ring-4 ring-ring/30')}
+          aria-pressed={data.active} className={cn('nodrag nopan pointer-events-auto rounded-full bg-background', data.active && 'border-foreground ring-1 ring-foreground', data.highlighted && 'scale-125 bg-foreground text-background ring-4 ring-ring/30')}
           onClick={event => data.edit?.(event.currentTarget)}><Plus /></Button>
       </div>
     ) : (
-      <div className={cn('flex h-full items-center border bg-card text-card-foreground', dragging && 'border-foreground opacity-80')}>
-        {step && <span className="flow-grip flex h-full w-6 shrink-0 cursor-grab items-center justify-center text-muted-foreground active:cursor-grabbing"
+      <div className={cn('flex h-full items-center border bg-card text-card-foreground', data.active && 'border-foreground ring-1 ring-foreground', dragging && 'border-foreground opacity-80')}>
+        {step && <span className={cn('flow-grip flex h-full w-6 shrink-0 items-center justify-center text-muted-foreground', data.locked ? 'opacity-30' : 'cursor-grab active:cursor-grabbing')}
           title="Drag onto a + to move this step"><GripVertical className="size-4" /></span>}
         <button type="button" className={cn('nodrag nopan pointer-events-auto flex h-full min-w-0 flex-1 items-center gap-2 text-left hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring', !step && 'px-3')}
-          aria-label={(step ? 'Edit step · ' : 'Edit trigger · ') + title} title={title}
+          aria-pressed={data.active} aria-label={(step ? 'Edit step · ' : 'Edit trigger · ') + title} title={title}
           onClick={event => data.edit?.(event.currentTarget)}>
           <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-md bg-muted',
             type === 'start' && 'bg-foreground text-background',
@@ -55,7 +59,7 @@ function BlockView({ id, data, dragging }: NodeProps<Block>) {
           </span>
         </button>
         {step && <Button type="button" variant="ghost" size="icon-sm" title="Duplicate step" aria-label={'Duplicate · ' + title}
-          className="nodrag mr-1 text-muted-foreground" onClick={data.duplicate}><Copy /></Button>}
+          disabled={data.locked} className="nodrag mr-1 text-muted-foreground" onClick={data.duplicate}><Copy /></Button>}
       </div>
     )}
     {type !== 'end' && <Handle type="source" position={Position.Bottom} className="opacity-0!" />}
@@ -78,8 +82,8 @@ function graphFor(props: FlowCanvasProps) {
   graph.setDefaultEdgeLabel(() => ({}));
   function add(id: string, data: Block['data'], width: number, height: number, parents: string[]) {
     graph.setNode(id, { width, height });
-    nodes.push({ id, data, position: { x: 0, y: 0 }, type: 'block', width, height, style: { width, height },
-      draggable: !!data.step, dragHandle: '.flow-grip', selectable: false });
+    nodes.push({ id, data: { ...data, active: props.selected === id, locked: props.locked }, position: { x: 0, y: 0 }, type: 'block', width, height, style: { width, height },
+      draggable: !!data.step && !props.locked, dragHandle: '.flow-grip', selectable: false });
     for (const source of parents) {
       // Rank from the trigger so both branch labels start at the same height.
       graph.setEdge(id, source);
@@ -120,17 +124,10 @@ function graphFor(props: FlowCanvasProps) {
   }
   add('start', { type: 'start', title, detail: 'Start flow',
     meta: flow.enrolled + ' enrolled' + (flow.converted != null ? ' · ' + flow.converted + ' converted' : ''),
-    edit: () => {
-      const trigger = document.getElementById('sequence-trigger');
-      trigger?.scrollIntoView({ block: 'center' });
-      requestAnimationFrame(() => {
-        trigger?.focus();
-        trigger?.dispatchEvent(new Event('edit-trigger', { bubbles: true }));
-      });
-    },
+    edit: button => props.onSelect('start', button),
   }, 272, 86, []);
   const last = lane(steps, 'flow', 'start');
-  add('end', { type: 'end', title: 'End' }, 80, 30, [last]);
+  add('end', { type: 'end', title: 'End', edit: button => props.onSelect('end', button) }, 80, 30, [last]);
   layout(graph);
   for (const node of nodes) {
     const { x, y, width, height } = graph.node(node.id);
@@ -207,7 +204,7 @@ function Zoom({ nodes }: { nodes: Block[] }) {
 }
 
 export function FlowCanvas(props: FlowCanvasProps) {
-  const graph = useMemo(() => graphFor(props), [props.flow, props.steps, props.title]);
+  const graph = useMemo(() => graphFor(props), [props.flow, props.steps, props.title, props.selected, props.locked]);
   const [nodes, setNodes, onNodesChange] = useNodesState(graph.nodes);
   const target = useRef<Block | undefined>(undefined);
   const [dragging, setDragging] = useState(false);
@@ -228,6 +225,7 @@ export function FlowCanvas(props: FlowCanvasProps) {
   }
   return <div className="relative h-full w-full bg-muted/30" data-flow-canvas="">
     <ReactFlow<Block> nodes={nodes} edges={graph.edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange}
+      onPaneClick={() => props.onSelect('flow')}
       nodesConnectable={false} edgesReconnectable={false} elementsSelectable={false} deleteKeyCode={null}
       minZoom={0.12} maxZoom={1.6}
       onNodeDragStart={() => setDragging(true)}
