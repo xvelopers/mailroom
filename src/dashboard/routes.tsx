@@ -1,4 +1,6 @@
 import { cn } from 'cn';
+import { KeySettings, ResourceKey } from './resource-key';
+import { createWithKey } from '../services/resource-key';
 import { Input } from './ui/input';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -31,18 +33,17 @@ import {
 } from '../services/products';
 import { loginRenderOptions, loginSecretInfo, rotateLoginSecret } from '../services/login';
 import { sendEmail } from '../services/send';
-import { getSequence, listSequences, listSteps, requireSequence, sequenceStats, upsertSequence } from '../services/sequences';
+import { listSequences, listSteps, requireSequence, sequenceStats, upsertSequence } from '../services/sequences';
 import {
   deleteTemplate,
   deleteVariant,
-  getTemplate,
   listTemplates,
   listTopics,
   listVariants,
   renderVariant,
   requireTemplate,
   upsertTemplate,
-  upsertTopic,
+  createTopic,
 } from '../services/templates';
 import { dashboardDocument, Flash } from './layout';
 import { DetailBlock, DetailJumpLink, DetailLayout, type DetailLayoutProps } from './detail-layout';
@@ -284,6 +285,7 @@ function PageHeading({ title, children, actions }: { title: string; children: Re
 dash.get('/', async (c) => {
   const view = c.req.query('view');
   if (view === 'new') {
+    const products = (await listDashboardProducts(c.env)).filter(p => !c.get('productId') || p.id === c.get('productId'));
     return Page(c, 'New project', { section: 'new' }, (
       <>
         <PageHeading title="New project">Create a workspace for one app and its sending domain.</PageHeading>
@@ -294,10 +296,6 @@ dash.get('/', async (c) => {
               <Input id="project-name" name="name" placeholder="My app" defaultValue={c.req.query('name') ?? ''} required />
             </Field>
             <Field>
-              <FieldLabel htmlFor="project-slug" help="The project identifier used in dashboard links and integrations. Use lowercase letters, numbers, dots, dashes or underscores.">Project slug</FieldLabel>
-              <Input id="project-slug" name="slug" placeholder="my-app" defaultValue={c.req.query('slug') ?? ''} required pattern={'[a-z0-9][a-z0-9._\\-]*'} />
-            </Field>
-            <Field>
               <FieldLabel htmlFor="project-domain" help="Enter the domain you control, such as example.com. You’ll verify its sending subdomains in DNS.">Root domain</FieldLabel>
               <Input id="project-domain" name="domain" placeholder="example.com" defaultValue={c.req.query('domain') ?? ''} required data-clean-domain />
               <p className="mt-1.5 text-xs text-muted-foreground">Mailroom creates separate auth and updates sending addresses under this domain.</p>
@@ -306,6 +304,7 @@ dash.get('/', async (c) => {
               <FieldLabel htmlFor="project-language" help="Use a language code such as en or pt-BR. Mailroom uses this language when a contact has no matching translation.">Default language</FieldLabel>
               <Input id="project-language" name="default_locale" defaultValue={c.req.query('default_locale') || 'en'} />
             </Field>
+            <KeySettings kind="project" initial={c.req.query('slug')} taken={products.map(p => p.slug)} />
             <div className="col-span-full flex items-center justify-end gap-2">
               <a href="/" className={buttonVariants({ variant: 'outline' })}>Cancel</a>
               <Button type="submit">Create project</Button>
@@ -313,7 +312,7 @@ dash.get('/', async (c) => {
           </form>
         </Card>
       </>
-    ));
+    ), { products });
   }
   if (view === 'settings') {
     const [aws, adminKeys] = await Promise.all([awsStatus(c.env), listApiKeys(c.env, null)]);
@@ -419,7 +418,8 @@ const KeyTable = ({ keys }: { keys: Awaited<ReturnType<typeof listApiKeys>> }) =
 dash.post('/products', async (c) => {
   const f = await form(c);
   try {
-    const p = await createProduct(c.env, { name: str(f.name), slug: str(f.slug), domain: str(f.domain), default_locale: str(f.default_locale) });
+    const p = await createWithKey(c.env, { kind: 'project' }, str(f.name), str(f.slug), slug =>
+      createProduct(c.env, { name: str(f.name), slug, domain: str(f.domain), default_locale: str(f.default_locale) }));
     if (!c.env.AWS_ACCESS_KEY_ID || !c.env.AWS_SECRET_ACCESS_KEY) {
       return go(c, projectPath(p.slug, 'domains'), { ok: 'Project created. Connect Amazon SES in Platform settings to begin sending.' });
     }
@@ -521,7 +521,9 @@ dash.get('/p/:slug', async (c) => {
     const base = c.env.APP_URL.replace(/\/$/, '');
     return Page(c, 'Project settings', productNav(p, 'settings'), (
       <>
-        <PageHeading title="Project settings">Manage Cloudflare, sender preferences, sign-in links, and API keys.</PageHeading>
+        <PageHeading title="Project settings">Manage Cloudflare, sender preferences, sign-in links, and API keys.
+          <ResourceKey kind="project" value={p.slug} />
+        </PageHeading>
         <div className="settings-panels">
           <div className="min-w-0 divide-y">
             {!c.get('productId') && (
@@ -1041,6 +1043,33 @@ dash.post('/p/:slug/keys', async (c) => {
 // Templates
 // =====================================================================
 
+function TemplateTopic({ topics, current }: { topics: Awaited<ReturnType<typeof listTopics>>; current?: string | null }) {
+  const labels = new Set(['All updates', '+ Create topic']);
+  const duplicates = new Set<string>();
+  for (const { name } of topics) {
+    if (labels.has(name)) duplicates.add(name);
+    labels.add(name);
+  }
+  return (
+    <div data-template-topic className="space-y-3">
+      <Field>
+        <FieldLabel htmlFor="field-topic" help="Choose the subscription this email belongs to. Leave All updates selected for general announcements.">Topic</FieldLabel>
+        <FormSelect id="field-topic" name="topic" defaultValue={current ?? ''}>
+          <option value="">All updates</option>
+          {topics.map(t => <option key={t.key} value={t.key}>{duplicates.has(t.name) ? `${t.name} · ${t.key}` : t.name}</option>)}
+          <option value="@new">+ Create topic</option>
+        </FormSelect>
+      </Field>
+      <div hidden data-new-topic="">
+        <Field>
+          <FieldLabel htmlFor="topic-name" help="Mailroom generates the key and creates this topic with the default subscription on.">New topic name</FieldLabel>
+          <Input id="topic-name" name="topic_name" disabled placeholder="Product news" />
+        </Field>
+      </div>
+    </div>
+  );
+}
+
 dash.get('/p/:slug/templates', async (c) => {
   const p = await requirePageProject(c, c.req.param('slug'));
   const [rows, topics] = await Promise.all([listTemplates(c.env, p.id), listTopics(c.env, p.id)]);
@@ -1054,12 +1083,8 @@ dash.get('/p/:slug/templates', async (c) => {
       <DetailBlock title="New template" id="new-template" icon={Mail}>
         <form method="post" action={`/p/${p.slug}/templates`} data-new-template className="space-y-4">
           <Field>
-            <FieldLabel htmlFor="field-key" help="Your app and sequences use this identifier to find the template. Use a short key like welcome or weekly-news.">Key</FieldLabel>
-            <Input id="field-key" name="key" placeholder="welcome" required maxLength={100} pattern={'[a-zA-Z0-9][a-zA-Z0-9._\\-]*'} />
-          </Field>
-          <Field>
             <FieldLabel htmlFor="field-name" help="Give the template a recognizable name for the team. Recipients see the subject line instead.">Name</FieldLabel>
-            <Input id="field-name" name="name" placeholder="Welcome email" />
+            <Input id="field-name" name="name" placeholder="Welcome email" required />
           </Field>
           <Field>
             <FieldLabel htmlFor="field-stream" help="Choose updates for marketing and newsletters that people can unsubscribe from. Reserve auth for essential account messages such as sign-in codes.">Stream</FieldLabel>
@@ -1068,15 +1093,8 @@ dash.get('/p/:slug/templates', async (c) => {
               <option value="auth">auth (OTP, magic links, resets)</option>
             </FormSelect>
           </Field>
-          <Field>
-            <FieldLabel htmlFor="field-topic" help="Choose an existing key or enter a new one to create a topic. Leave blank for general updates. Auth messages ignore topics.">Topic</FieldLabel>
-            <Input id="field-topic" name="topic" list="topics" placeholder="All updates" />
-            <datalist id="topics">
-              {topics.map((t) => (
-                <option key={t.key} value={t.key} />
-              ))}
-            </datalist>
-          </Field>
+          <TemplateTopic topics={topics} />
+          <KeySettings kind="template" taken={rows.map(t => t.key)} />
           <Button type="submit">Create & edit</Button>
         </form>
       </DetailBlock>
@@ -1119,23 +1137,22 @@ dash.get('/p/:slug/templates', async (c) => {
 dash.post('/p/:slug/templates', async (c) => {
   const p = await requireProduct(c.env, c.req.param('slug'));
   const f = await form(c);
-  const key = str(f.key).trim();
   try {
-    if (await getTemplate(c.env, p.id, key)) throw new HttpError(409, `Template "${key}" already exists`);
-    await upsertTemplate(c.env, p, key, {
-      name: str(f.name) || key,
-      stream: str(f.stream) as Stream,
-      topic: str(f.topic) || null,
-      variants: [
-        {
-          locale: p.default_locale,
-          subject: 'Hello {{ user.first_name | "there" }}',
-          html: `<!doctype html>\n<html>\n<body style="margin:0;padding:24px;background:#f6f6f6;font-family:Arial,sans-serif">\n  <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:8px">\n    <tr><td style="padding:32px">\n      <h1 style="margin:0 0 16px;font-size:22px">Hi {{ user.first_name | "there" }},</h1>\n      <p style="margin:0 0 16px;line-height:1.5">Write your email here.</p>\n      <p style="margin:0;color:#888;font-size:12px">{{ product.name }}{{#if preferences_url}} · <a href="{{ preferences_url }}" style="color:#888">Manage emails</a>{{/if}}</p>\n    </td></tr>\n  </table>\n</body>\n</html>`,
-        },
-      ],
-      sample_data: { user: { first_name: 'Ana' } },
-    });
-    return c.redirect(`/p/${p.slug}/templates/${key}`);
+    const template = await createWithKey(c.env, { kind: 'template', productId: p.id }, str(f.name), str(f.key), key =>
+      upsertTemplate(c.env, p, key, {
+        name: str(f.name) || key,
+        stream: (str(f.stream) || 'updates') as Stream,
+        topic: f.topic === '@new' ? null : str(f.topic) || null,
+        variants: [
+          {
+            locale: p.default_locale,
+            subject: 'Hello {{ user.first_name | "there" }}',
+            html: `<!doctype html>\n<html>\n<body style="margin:0;padding:24px;background:#f6f6f6;font-family:Arial,sans-serif">\n  <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:8px">\n    <tr><td style="padding:32px">\n      <h1 style="margin:0 0 16px;font-size:22px">Hi {{ user.first_name | "there" }},</h1>\n      <p style="margin:0 0 16px;line-height:1.5">Write your email here.</p>\n      <p style="margin:0;color:#888;font-size:12px">{{ product.name }}{{#if preferences_url}} · <a href="{{ preferences_url }}" style="color:#888">Manage emails</a>{{/if}}</p>\n    </td></tr>\n  </table>\n</body>\n</html>`,
+          },
+        ],
+        sample_data: { user: { first_name: 'Ana' } },
+      }, { createOnly: true, newTopicName: f.topic === '@new' ? str(f.topic_name) : undefined }));
+    return c.redirect(`/p/${p.slug}/templates/${template.key}`);
   } catch (e) {
     return go(c, `/p/${p.slug}/templates`, { err: (e as Error).message });
   }
@@ -1171,7 +1188,7 @@ dash.get('/p/:slug/templates/:key', async (c) => {
     back: { href: projectPath(p.slug, 'templates'), label: 'Back to templates' },
     metadata: (
       <>
-        <code>{t.key}</code>
+        <ResourceKey kind="template" value={t.key} />
         <Badge variant="brand">{t.stream}</Badge>
         {t.topic && <Badge>{t.topic}</Badge>}
         <span>{fromAddress(p, t.stream, t).header}</span>
@@ -1286,15 +1303,7 @@ dash.get('/p/:slug/templates/:key', async (c) => {
               <FieldLabel htmlFor="field-reply_to" help="Set where replies to this template go. Leave blank to use the project’s reply address.">Reply-to (optional)</FieldLabel>
               <Input id="field-reply_to" name="reply_to" defaultValue={t.reply_to || ''} placeholder={p.reply_to || ''} />
             </Field>
-            {t.stream === 'updates' && <Field>
-              <FieldLabel htmlFor="field-topic" help="This preference applies to all variants. Use an existing topic key or enter a new one. An empty field means general updates.">Topic</FieldLabel>
-              <Input id="field-topic" name="topic" defaultValue={t.topic || ''} list="topics" placeholder="All updates" />
-              <datalist id="topics">
-                {topics.map((x) => (
-                  <option key={x.key} value={x.key} />
-                ))}
-              </datalist>
-            </Field>}
+            {t.stream === 'updates' && <TemplateTopic topics={topics} current={t.topic} />}
           </div>
           {current && variants.length > 1 && (
             <Button type="submit" variant="destructive" formAction={`${tbase}/delete-variant`} formNoValidate data-confirm="Delete this variant?">Delete variant</Button>
@@ -1326,14 +1335,14 @@ dash.post('/p/:slug/templates/:key', async (c) => {
     }
     await upsertTemplate(c.env, p, t.key, {
       name: str(f.name) || undefined,
-      topic: f.topic === undefined ? undefined : str(f.topic) || null,
+      topic: f.topic === undefined || f.topic === '@new' ? undefined : str(f.topic) || null,
       from_name: f.from_name === undefined ? undefined : str(f.from_name),
       from_local: f.from_local === undefined ? undefined : str(f.from_local),
       reply_to: f.reply_to === undefined ? undefined : str(f.reply_to),
       sample_data: sample,
       variants: [{ locale, variant, subject: str(f.subject), html: str(f.html), text: str(f.text) }],
       replace_variants: false,
-    });
+    }, { newTopicName: f.topic === '@new' ? str(f.topic_name) : undefined });
     // Renamed locale/variant: remove the old row so it doesn't linger as a duplicate.
     if (ol && renamed) await deleteVariant(c.env, t.id, ol, ov);
   });
@@ -1441,7 +1450,7 @@ dash.get('/p/:slug/sequences', async (c) => {
       <DetailBlock title="New flow" id="new-sequence" icon={Workflow}>
         <form method="post" action={`/p/${p.slug}/sequences`} className="space-y-4">
           <p className="text-sm text-muted-foreground">New flows start paused. Review the steps before activating.</p>
-          <TriggerPicker options={options} project={`/p/${p.slug}`} />
+          <TriggerPicker options={options} project={`/p/${p.slug}`} taken={rows.map(s => s.key)} />
         </form>
       </DetailBlock>
     ),
@@ -1493,17 +1502,16 @@ dash.get('/p/:slug/sequences', async (c) => {
 dash.post('/p/:slug/sequences', async (c) => {
   const p = await requireProduct(c.env, c.req.param('slug'));
   const f = await form(c);
-  const key = str(f.key).trim();
   try {
-    if (await getSequence(c.env, p.id, key)) throw new HttpError(409, `Flow "${key}" already exists`);
     const preset = str(f.preset) || 'blank';
     const first = { template: str(f.mail) };
     const steps: StepInput[] = preset === 'welcome' ? [first]
       : preset === 'followup' ? [first, { template: str(f.second), delay: '2d' }]
       : preset === 'reminder' ? [{ wait_for: { event: str(f.watch), timeout: '1d' }, then: [], else: [first] }]
       : [];
-    await upsertSequence(c.env, p, key, { name: str(f.name) || key, trigger_event: await submittedTrigger(c, p.id, f), status: 'paused', steps });
-    return go(c, `/p/${p.slug}/sequences/${key}`, { ok: 'Flow created and paused. Review the steps before activating.' });
+    const flow = await createWithKey(c.env, { kind: 'flow', productId: p.id }, str(f.name), str(f.key), async key =>
+      upsertSequence(c.env, p, key, { name: str(f.name) || key, trigger_event: await submittedTrigger(c, p.id, f), status: 'paused', steps }, 'create'));
+    return go(c, `/p/${p.slug}/sequences/${flow.key}`, { ok: 'Flow created and paused. Review the steps before activating.' });
   } catch (e) {
     return go(c, `/p/${p.slug}/sequences`, { err: (e as Error).message });
   }
@@ -1710,17 +1718,13 @@ dash.get('/p/:slug/topics', async (c) => {
     sidebar: (
       <DetailBlock title={formTitle} id="topic-form" icon={Tag}>
         <form method="post" action={action} className="space-y-3">
-          {topic ? (
-            <><input type="hidden" name="key" value={topic.key} /><code>{topic.key}</code></>
-          ) : (
-            <Field>
-              <FieldLabel htmlFor="field-key" help="Use this stable identifier on templates and in your app to group subscriptions, for example product-news.">Key</FieldLabel>
-              <Input id="field-key" name="key" placeholder="product-news" required />
-            </Field>
-          )}
+          {topic && <>
+            <input type="hidden" name="topic_id" value={topic.id} />
+            <ResourceKey kind="topic" value={topic.key} />
+          </>}
           <Field>
             <FieldLabel htmlFor="field-name" help="Use a name people will recognize on their email preferences page.">Name</FieldLabel>
-            <Input id="field-name" name="name" defaultValue={topic?.name} placeholder="Product news" />
+            <Input id="field-name" name="name" defaultValue={topic?.name} placeholder="Product news" required />
           </Field>
           <Field>
             <FieldLabel htmlFor="field-description" help="Tell people what to expect, such as a monthly roundup of new features.">Description</FieldLabel>
@@ -1733,6 +1737,7 @@ dash.get('/p/:slug/topics', async (c) => {
               <option value="0">Off by default</option>
             </FormSelect>
           </Field>
+          {!topic && <KeySettings kind="topic" taken={topics.map(t => t.key)} />}
           <div className="flex flex-wrap items-center gap-2">
             <Button type="submit">{topic ? 'Save topic' : 'Add topic'}</Button>
             {topic && <a className={buttonVariants({ variant: 'outline' })} href={action}>Cancel</a>}
@@ -1748,11 +1753,18 @@ dash.post('/p/:slug/topics', async (c) => {
   const p = await requireProduct(c.env, c.req.param('slug'));
   const f = await form(c);
   return act(c, `/p/${p.slug}/topics`, async () => {
-    await upsertTopic(c.env, p.id, str(f.key).trim(), {
-      name: str(f.name) || undefined,
-      description: str(f.description) || null,
-      default_subscribed: str(f.default_subscribed) !== '0',
-    });
+    const name = str(f.name).trim();
+    const description = str(f.description) || null;
+    const subscribed = str(f.default_subscribed) !== '0';
+    if (f.topic_id) {
+      if (!name) throw new HttpError(400, 'Enter a topic name.');
+      const result = await c.env.DB.prepare('UPDATE topics SET name=?, description=?, default_subscribed=? WHERE id=? AND product_id=?')
+        .bind(name, description, Number(subscribed), str(f.topic_id), p.id).run();
+      if (!result.meta.changes) throw new HttpError(404, 'Topic not found.');
+    } else {
+      await createWithKey(c.env, { kind: 'topic', productId: p.id }, name, str(f.key), key =>
+        createTopic(c.env, p.id, key, name, description, subscribed));
+    }
   });
 });
 

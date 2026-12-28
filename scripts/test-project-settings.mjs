@@ -167,7 +167,15 @@ try {
   await Promise.all(work);
   assert.equal(await INBOX.head('previous-id/m.eml'), null);
   await submit('/products', { ...original, slug: 'interrupted' });
-  console.log('Passed project domain, deletion, confirmation, access and storage isolation checks.');
+  // Project slugs can be omitted. Custom slugs stay exact and never replace other projects.
+  const generated = await submit('/products', { name: 'Café & Co.', domain: 'cafe.example' });
+  assert.equal(generated.pathname, '/p/cafe-co');
+  assert.equal(generated.searchParams.get('view'), 'domains');
+  const next = await submit('/products', { name: 'Café & Co.', domain: 'second-cafe.example' });
+  assert.equal(next.pathname, '/p/cafe-co-2');
+  await submit('/products', { name: 'Duplicate', domain: 'missing.example', slug: 'cafe-co' }, 'err');
+  assert.equal(await sql("SELECT domain FROM products WHERE slug='cafe-co'").first('domain'), 'cafe.example');
+  console.log('Passed project domain, slug generation, deletion, confirmation, access and storage isolation checks.');
 } finally {
   await platform.dispose();
   await rm(temp, { recursive: true, force: true });

@@ -1,3 +1,4 @@
+import { availableKey, keyFromName, type ResourceKind } from '../lib/resource-key';
 import { cleanDomain } from '../lib/domain';
 
 // Delegate once so help works in both server-rendered pages and new editor rows.
@@ -112,15 +113,36 @@ export function bindPageInteractions() {
 }
 
 export function bindPageEditors(content: HTMLElement, signal: AbortSignal) {
-  const create = content.querySelector<HTMLFormElement>('[data-new-template]');
-  const topic = create?.querySelector<HTMLInputElement>('[name="topic"]');
-  if (create && topic) {
-    const showTopic = () => {
-      topic.disabled = new FormData(create).get('stream') === 'auth';
-      topic.closest<HTMLElement>('[data-slot="field"]')!.hidden = topic.disabled;
+  for (const settings of content.querySelectorAll<HTMLDetailsElement>('[data-auto-key]')) {
+    const name = settings.closest('form')?.querySelector<HTMLInputElement>('input[name="name"]');
+    const key = settings.querySelector<HTMLInputElement>('input');
+    if (!name || !key) continue;
+    const kind = settings.dataset.autoKey as ResourceKind;
+    const taken = new Set<string>(JSON.parse(settings.dataset.usedKeys || '[]'));
+    const preview = () => {
+      key.placeholder = name.value.trim() ? availableKey(keyFromName(name.value, kind), taken) : 'Generated from name';
+      const custom = kind === 'project' ? key.value.toLowerCase() : key.value;
+      key.setCustomValidity(taken.has(custom) ? 'Already in use. Choose another or leave blank to generate one.' : '');
     };
-    create.addEventListener('mailroom-select', showTopic, { signal });
-    create.addEventListener('change', showTopic, { signal });
+    name.addEventListener('input', preview, { signal });
+    key.addEventListener('input', preview, { signal });
+    key.addEventListener('invalid', () => { settings.open = true; }, { signal });
+    preview();
+  }
+  const topic = content.querySelector<HTMLElement>('[data-template-topic]');
+  const template = topic?.closest('form');
+  if (topic && template) {
+    const extra = topic.querySelector<HTMLElement>('[data-new-topic]')!;
+    const name = extra.querySelector('input')!;
+    const showTopic = () => {
+      const fields = new FormData(template);
+      topic.hidden = fields.get('stream') === 'auth';
+      extra.hidden = topic.hidden || fields.get('topic') !== '@new';
+      name.disabled = extra.hidden;
+      name.required = !extra.hidden;
+    };
+    template.addEventListener('mailroom-select', showTopic, { signal });
+    template.addEventListener('change', showTopic, { signal });
     showTopic();
   }
   bindTemplateEditor(content, signal);
@@ -161,6 +183,7 @@ function bindTemplateEditor(content: HTMLElement, signal: AbortSignal) {
     if (hint) hint.textContent = 'Save your changes before sending a test.';
   };
   form.addEventListener('input', requireSave, { signal });
+  form.addEventListener('mailroom-select', requireSave, { signal });
   const sample = form.elements.namedItem('sample_data');
   if (sample instanceof Element) sample.addEventListener('input', requireSave, { signal });
   let timer = 0;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { ArrowLeft, Check, Clock3, GitBranch, Mail, Plus, SlidersHorizontal, Zap } from 'lucide-react';
 import type { SequenceFlowProps } from './sequence-flow';
+import { ResourceKey } from './resource-key';
 import { FlowStart } from './flow-start';
 import { Alert } from './ui/alert';
 import { Button } from './ui/button';
@@ -96,7 +97,7 @@ export function FlowInspector({ flow, panel, selected, values, update, back, chi
         </div>
         {children}
         {panel === 'flow' && <div className="flex flex-wrap justify-between gap-2 border-t px-4 py-3 text-xs text-muted-foreground">
-          <span className="font-mono" title="Flow key">{flow.flowKey}</span>
+          <ResourceKey kind="flow" value={flow.flowKey} />
           <time dateTime={new Date(flow.revision).toISOString()}>Updated {flow.updated}</time>
         </div>}
       </div>

@@ -294,6 +294,49 @@ try {
   assert.equal(savedFlow.status, 'paused');
   assert.equal(savedFlow.steps.length, 2);
   assert.equal(savedFlow.steps[1].delay, '2d');
+  // Dashboard keys are suggestions until creation. A later name change must not change the key.
+  const createResource = async (path, fields, project = 'one') => {
+    const response = await service.worker.fetch(new Request(env.APP_URL + '/p/' + project + '/' + path, {
+      headers: { origin: env.APP_URL, cookie: 'mr_session=admin' },
+      method: 'POST', body: new URLSearchParams(fields),
+    }), env);
+    assert.equal(response.status, 302);
+    return response.headers.get('location');
+  };
+  const makeTemplate = (name, key = '', project) => createResource('templates', { name, key, stream: 'updates' }, project);
+  assert.match(await createResource('templates', { name: 'Course alerts', topic: '@new', topic_name: 'Exam alerts' }), /templates\/course-alerts$/);
+  assert.equal(await sql("SELECT topic FROM templates WHERE key='course-alerts' AND product_id='one'").first('topic'), 'exam-alerts');
+  assert.equal(await sql("SELECT name FROM topics WHERE key='exam-alerts' AND product_id='one'").first('name'), 'Exam alerts');
+  const inline = () => createResource('templates', { name: 'Weekly digest', topic: '@new', topic_name: 'Study tips' });
+  const digests = await Promise.all([inline(), inline()]);
+  assert.equal(new Set(digests).size, 2);
+  assert.equal(await sql("SELECT count(*) FROM topics WHERE key GLOB 'study-tips*' AND product_id='one'").first('count(*)'), 2);
+  assert.equal(await sql("SELECT count(DISTINCT topic) AS n FROM templates WHERE key GLOB 'weekly-digest*' AND product_id='one'").first('n'), 2);
+  assert.match(await makeTemplate('Welcome'), /templates\/welcome-2$/);
+  assert.match(await makeTemplate('Welcome'), /templates\/welcome-3$/);
+  assert.match(await makeTemplate('Welcome override', 'welcome'), /templates\?err=/);
+  assert.match(await makeTemplate('Welcome', '', 'two'), /templates\/welcome$/);
+  assert.match(await makeTemplate('Déjà vu!'), /templates\/deja-vu$/);
+  assert.match(await makeTemplate('مرحبا'), /templates\/template$/);
+  assert.match(await makeTemplate('Explicit key', 'my.custom_key'), /templates\/my.custom_key$/);
+  assert.match(await makeTemplate('Invalid', 'bad key'), /templates\?err=/);
+  const large = 'a'.repeat(140);
+  assert.equal((await makeTemplate(large)).split('/').pop(), large.slice(0,100));
+  assert.equal((await makeTemplate(large)).split('/').pop(), large.slice(0,98) + '-2');
+  const flowLinks = await Promise.all([1, 2].map(() => createResource('sequences', { name: 'Customer onboarding', trigger_event: '@manual' })));
+  assert.deepEqual(flowLinks.map(url => url.split('?')[0].split('/').pop()).sort(), ['customer-onboarding', 'customer-onboarding-2']);
+  assert.match(await createResource('sequences', { name: 'Overwrite', key: 'inline', trigger_event: '@manual' }), /sequences\?err=/);
+  assert.equal((await client.getSequence('inline')).trigger_event, 'account.ready');
+  assert.match(await createResource('topics', { name: 'Course news', default_subscribed: '0' }), /topics\?ok=/);
+  assert.match(await createResource('topics', { name: 'Course news' }), /topics\?ok=/);
+  const topic = await sql("SELECT * FROM topics WHERE product_id='one' AND key='course-news'").first();
+  assert.ok(await sql("SELECT 1 FROM topics WHERE product_id='one' AND key='course-news-2'").first());
+  assert.match(await createResource('topics', { name: 'Overwrite', key: 'course-news' }), /topics\?err=/);
+  assert.equal(await sql('SELECT default_subscribed FROM topics WHERE id=?', topic.id).first('default_subscribed'), 0);
+  assert.match(await createResource('topics', { name: 'New name', topic_id: topic.id, key: 'different' }), /topics\?ok=/);
+  assert.equal(await sql("SELECT name FROM topics WHERE product_id='one' AND key='course-news'").first('name'), 'New name');
+  assert.match(await createResource('topics', { name: 'Other project', topic_id: topic.id }, 'two'), /topics\?err=/);
+  console.log('Passed generated keys, duplicates, concurrent creates, custom keys and stable topic edits.');
   const source = [{ id: 'check', condition, then: [{ template: 'welcome', id: 'yes' }], else: [] }, { template: 'reminder', id: 'next' }];
   const root = { path: 'flow', index: 0 }, left = { path: 'flow-0-then', index: 0 }, right = { path: 'flow-0-else', index: 0 };
   assert.equal(service.canMove(source, root, left), false);

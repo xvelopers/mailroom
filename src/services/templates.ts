@@ -1,6 +1,7 @@
 import type { Env, Product, Stream, Template, TemplateVariant } from '../env';
 import { checkSyntax, extractVariables, render, TemplateSyntaxError, type Data, type RenderOptions } from '../lib/render';
 import { assertLoginReady } from './login';
+import { createWithKey } from './resource-key';
 import { assertKey, HttpError, newId, now, parseJson } from '../lib/util';
 
 export interface VariantInput {
@@ -77,14 +78,14 @@ function normalizeLocale(l: unknown, fallback: string): string {
   return s.replace('_', '-');
 }
 
-export async function upsertTemplate(env: Env, product: Product, key: string, input: TemplateInput) {
+export async function upsertTemplate(env: Env, product: Product, key: string, input: TemplateInput, options: { createOnly?: boolean; newTopicName?: string } = {}) {
   assertKey(key, 'template key');
   const replace = !!input.variants && input.replace_variants !== false;
   if (replace && !input.variants!.length) throw new HttpError(400, 'variants is empty: a template needs at least one. Pass replace_variants: false to keep the existing ones.', 'template_empty');
   // Validate every variant before writing anything, so a bad one leaves the template untouched.
   const keep = new Set((input.variants || []).map((v) => { const r = checkVariant(product, v); return `${r.locale}/${r.variant}`; }));
   for (const v of input.variants || []) await assertLoginReady(env, product, [v.subject, v.html, v.text], `Variant ${v.locale || product.default_locale}/${v.variant || 'default'}`);
-  const existing = await getTemplate(env, product.id, key);
+  const existing = options.createOnly ? null : await getTemplate(env, product.id, key);
   const stream = input.stream ?? existing?.stream ?? 'updates';
   if (stream !== 'auth' && stream !== 'updates') throw new HttpError(400, 'stream must be "auth" or "updates"', 'invalid_stream');
   const topic = input.topic === undefined ? existing?.topic ?? null : input.topic || null;
@@ -95,13 +96,13 @@ export async function upsertTemplate(env: Env, product: Product, key: string, in
   if (sender.from_local && !/^[a-z0-9][a-z0-9._+-]{0,63}$/i.test(sender.from_local)) throw new HttpError(400, 'from_local must be the part before the @, e.g. "hello"', 'invalid_sender');
   if (sender.reply_to && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sender.reply_to)) throw new HttpError(400, 'reply_to must be an email', 'invalid_sender');
   const t = now();
-  let id = existing?.id;
-  if (existing) {
-    await env.DB.prepare('UPDATE templates SET name=?, stream=?, topic=?, description=?, sample_data=?, from_name=?, from_local=?, reply_to=?, updated_at=? WHERE id=?')
+  const id = existing?.id ?? newId('tpl');
+  const writeTemplate = (topicKey: string | null) => existing
+    ? env.DB.prepare('UPDATE templates SET name=?, stream=?, topic=?, description=?, sample_data=?, from_name=?, from_local=?, reply_to=?, updated_at=? WHERE id=?')
       .bind(
         input.name?.trim() || existing.name,
         stream,
-        stream === 'auth' ? null : topic,
+        topicKey,
         input.description === undefined ? existing.description : input.description,
         input.sample_data ? JSON.stringify(input.sample_data) : existing.sample_data,
         sender.from_name,
@@ -110,16 +111,19 @@ export async function upsertTemplate(env: Env, product: Product, key: string, in
         t,
         existing.id,
       )
-      .run();
-  } else {
-    id = newId('tpl');
-    await env.DB.prepare(
+    : env.DB.prepare(
       'INSERT INTO templates (id, product_id, key, name, stream, topic, description, sample_data, from_name, from_local, reply_to, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
     )
-      .bind(id, product.id, key, input.name?.trim() || key, stream, stream === 'auth' ? null : topic, input.description ?? null, JSON.stringify(input.sample_data ?? {}), sender.from_name, sender.from_local, sender.reply_to, t, t)
-      .run();
+      .bind(id, product.id, key, input.name?.trim() || key, stream, topicKey, input.description ?? null, JSON.stringify(input.sample_data ?? {}), sender.from_name, sender.from_local, sender.reply_to, t, t);
+  if (stream === 'updates' && options.newTopicName !== undefined) {
+    const name = options.newTopicName.trim();
+    // A competing template insert must roll back its topic before retrying.
+    await createWithKey(env, { kind: 'topic', productId: product.id }, name, '', candidate =>
+      env.DB.batch([topicInsert(env, product.id, candidate, name, null, true), writeTemplate(candidate)]));
+  } else {
+    await writeTemplate(stream === 'auth' ? null : topic).run();
+    if (topic && stream === 'updates') await ensureTopic(env, product.id, topic);
   }
-  if (topic && stream === 'updates') await ensureTopic(env, product.id, topic);
   const removed: string[] = [];
   if (input.variants) {
     for (const v of input.variants) await upsertVariant(env, product, id!, v);
@@ -249,6 +253,16 @@ export async function ensureTopic(env: Env, productId: string, key: string) {
   await env.DB.prepare('INSERT OR IGNORE INTO topics (id, product_id, key, name, created_at) VALUES (?,?,?,?,?)')
     .bind(newId('top'), productId, key, key.replace(/[-_.]/g, ' ').replace(/^\w/, (c) => c.toUpperCase()), now())
     .run();
+}
+
+export async function createTopic(env: Env, productId: string, key: string, name: string, description: string | null, subscribed: boolean) {
+  await topicInsert(env, productId, key, name, description, subscribed).run();
+}
+
+function topicInsert(env: Env, productId: string, key: string, name: string, description: string | null, subscribed: boolean) {
+  assertKey(key, 'topic key');
+  return env.DB.prepare('INSERT INTO topics (id, product_id, key, name, description, default_subscribed, created_at) VALUES (?,?,?,?,?,?,?)')
+    .bind(newId('top'), productId, key, name.trim() || key, description, Number(subscribed), now());
 }
 
 export async function upsertTopic(env: Env, productId: string, key: string, input: { name?: string; description?: string | null; default_subscribed?: boolean }) {

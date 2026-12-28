@@ -79,6 +79,8 @@ Open **Project settings → API keys**. Start with **Test** and select **Create 
 - **[TypeScript SDK](docs/sdk.md)** — Copy the [client](sdk/index.ts) into your server project and set the expected project slug.
 - **[MCP](docs/mcp.md)** — Expand **Connect a coding agent (MCP)** and copy your Worker's `/mcp` URL. Call `verify_project` with the expected slug. [Registry publication](docs/mcp.md#publish-a-self-hosted-server) is optional.
 
+The dashboard generates project slugs and template, flow, and topic keys from names. For example, two templates named “Welcome email” get `welcome-email` and `welcome-email-2`. Open **Advanced settings** during creation to choose a custom identifier. Renaming a resource keeps its identifier stable. You can copy it from the saved resource for use in integrations. These identifiers are public labels, separate from your secret API keys.
+
 ## Development and upgrades
 
 Existing installations need migrations 0015 through 0018 before deploying this version. Existing project keys retain their permissions. Tracking, chat, signup forms, external webhooks, Stripe and AI assistance start disabled.

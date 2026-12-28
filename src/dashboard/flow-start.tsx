@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { readTrigger, triggers, type FlowOptions, type TriggerKind } from '../lib/flow-trigger';
+import { KeySettings } from './resource-key';
 import { Button } from './ui/button';
 import { Field, FieldLabel } from './ui/field';
 import { Input } from './ui/input';
 import { SelectField } from './ui/select-field';
 
-export type FlowStartProps = { options: FlowOptions; current?: string; project: string };
+export type FlowStartProps = { options: FlowOptions; current?: string; project: string; taken?: string[] };
 const keyPattern = '[a-zA-Z0-9][a-zA-Z0-9._\\-]*';
 
-export function FlowStart({ options, current, project, changed }: FlowStartProps & { changed?: (raw: string) => void }) {
+export function FlowStart({ options, current, project, changed, taken }: FlowStartProps & { changed?: (raw: string) => void }) {
   const initial = readTrigger(current || '@manual');
   const [kind, setKind] = useState(initial.kind);
   const [target, setTarget] = useState(initial.target);
@@ -16,8 +17,6 @@ export function FlowStart({ options, current, project, changed }: FlowStartProps
   const [date, setDate] = useState(initialDate);
   const [declare, setDeclare] = useState(false);
   const [preset, setPreset] = useState('blank');
-  const [name, setName] = useState('');
-  const [key, setKey] = useState<string>();
   const form = current ? 'seq-form' : undefined;
   const events = options.events.map(value => ({ value, label: value }));
   const templates = options.templates.map(t => ({ value: t.key, label: t.name }));
@@ -39,14 +38,7 @@ export function FlowStart({ options, current, project, changed }: FlowStartProps
       {!current && <>
         <Field>
           <FieldLabel htmlFor="field-name" help="Give this flow a name your team can find. You can rename it later.">Flow name</FieldLabel>
-          <Input id="field-name" name="name" required placeholder="Trial onboarding" value={name}
-            onChange={event => setName((event.currentTarget as unknown as { value: string }).value)} />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="field-key" help="This stable identifier is used in links, the API and integrations.">Key</FieldLabel>
-          <Input id="field-key" name="key" placeholder="trial-onboarding" required pattern={keyPattern} maxLength={100}
-            value={key ?? name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 100)}
-            onChange={event => setKey((event.currentTarget as unknown as { value: string }).value)} />
+          <Input id="field-name" name="name" required placeholder="Trial onboarding" />
         </Field>
         <Field>
           <FieldLabel htmlFor="flow-preset" help="Start with a blank canvas or a set of editable steps. Every new flow starts paused.">Starting point</FieldLabel>
@@ -100,6 +92,7 @@ export function FlowStart({ options, current, project, changed }: FlowStartProps
         <Input form={form} id="flow-date" type="datetime-local" value={date} required={!current} onChange={event => setDate((event.currentTarget as unknown as { value: string }).value)} />
       </Field>}
       <input type="hidden" form={form} name="trigger_event" value={raw} data-incomplete={!valid || undefined} />
+      {!current && <KeySettings kind="flow" taken={taken ?? []} />}
       {!current && <Button type="submit" className="justify-self-start" disabled={!valid}>Create flow</Button>}
     </div>
   );

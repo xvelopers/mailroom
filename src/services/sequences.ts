@@ -90,9 +90,9 @@ export async function serializeSequence(env: Env, s: Sequence) {
   };
 }
 
-export async function upsertSequence(env: Env, product: Product, key: string, input: SequenceInput) {
+export async function upsertSequence(env: Env, product: Product, key: string, input: SequenceInput, mode: 'create' | 'upsert' = 'upsert') {
   assertKey(key, 'sequence key');
-  const existing = await getSequence(env, product.id, key);
+  const existing = mode === 'create' ? null : await getSequence(env, product.id, key);
   const trigger = input.trigger_event ?? existing?.trigger_event;
   if (typeof trigger !== 'string' || !trigger) throw new HttpError(400, 'trigger_event is required (e.g. "user.signed_up")', 'trigger_required');
   const builtIn = trigger.startsWith('@');
