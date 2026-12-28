@@ -4,6 +4,7 @@ import type { LucideIcon } from 'lucide-react';
 import { cn } from 'cn';
 import { buttonVariants } from './ui/button';
 import { Card, CardTitle } from './ui/card';
+import { InfoTip } from './ui/info-tip';
 import { DetailPanes } from './detail-panes';
 
 export type DetailLayoutProps = {
@@ -27,10 +28,10 @@ export function DetailLayout({ notice, sidebar, sidebarLabel, wideSidebar, child
   );
 }
 
-export function DetailBlock({ title, id, icon, children }: { title: string; id?: string; icon?: LucideIcon; children: ReactNode }) {
+export function DetailBlock({ title, id, icon, children, help }: { title: string; id?: string; icon?: LucideIcon; children: ReactNode; help?: string }) {
   return (
     <Card id={id} tabIndex={id ? -1 : undefined} className="space-y-3 scroll-mt-24 md:scroll-mt-16">
-      <CardTitle icon={icon}>{title}</CardTitle>
+      <CardTitle icon={icon}>{title}{help && <> <InfoTip label={title} text={help} /></>}</CardTitle>
       {children}
     </Card>
   );

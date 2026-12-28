@@ -5,6 +5,7 @@ import { ago } from './feedback';
 import { projectPath } from './shell';
 import { Badge } from './ui/badge';
 import { buttonVariants } from './ui/button';
+import { InfoTip } from './ui/info-tip';
 
 export function mailQuery(query: Record<string, string | undefined>) {
   const q = new URLSearchParams(Object.entries(query).filter((e): e is [string, string] => !!e[1])).toString();
@@ -187,11 +188,14 @@ export function InboxList(view: MailView) {
   return (
     <section className="mail-list flex min-h-0 min-w-0 flex-col bg-card text-card-foreground" aria-label="Message list">
       <header className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5">
-        <div className="flex min-w-0 items-baseline gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <h1 className="truncate text-base font-semibold tracking-tight">{folders[status].label}</h1>
           <span className="text-xs tabular-nums text-muted-foreground">
             {count}<span className="sr-only">{filtered ? ' shown' : unreadOnly ? ' unread' : ' total'}</span>
           </span>
+          <InfoTip label="Message filters" text={outgoing
+            ? 'Use the address filter or search to narrow this folder. Clear the search to see the other messages again.'
+            : 'Search by address, subject or message text. Choose Unread to hide opened messages. A folder count shows unread messages when there are any, otherwise it shows the total.'} />
         </div>
         {!outgoing && <nav aria-label="Read status" className="flex shrink-0 divide-x overflow-hidden rounded-md border">
           {(['All', 'Unread'] as const).map((label) => {

@@ -219,7 +219,54 @@ try {
   assert.equal(updated.goal.event, 'purchase');
   assert.deepEqual(updated.steps, draft.steps);
   assert.match((await dashboard(form)).headers.get('location'), /[?&]err=/);
-  console.log('Passed nested decisions, event waits, timeouts, retries, goal attribution, isolation and enrollment edits.');
+
+  // Reusing a template key for authentication cannot turn a scheduled update
+  // into an auth email that bypasses marketing preferences.
+  await service.upsertEventType(env, product.id, 'reuse', {});
+  await service.upsertTemplate(env, product, 'reused', {
+    stream: 'updates', variants: [{ subject: 'Originally updates', text: 'Updates' }],
+  });
+  await save('reuse', { trigger_event: 'reuse', steps: [{ template: 'reused' }] });
+  const active = await track('active', 'reuse');
+  const optedOut = await track('opted-out', 'reuse');
+  await sql('UPDATE contacts SET unsubscribed_all=1 WHERE id=?', optedOut.contact_id).run();
+  await service.upsertTemplate(env, product, 'reused', { stream: 'auth' });
+  const beforeReuse = sent.length;
+  await due();
+  for (const result of [active, optedOut]) {
+    const row = await enrollment(result.sequences[0].enrollment_id);
+    assert.equal(row.status, 'exited');
+    assert.match(row.exit_reason, /updates stream/);
+    assert.equal(row.next_run_at, null);
+    assert.equal(row.lease_until, null);
+  }
+  assert.equal(sent.length, beforeReuse);
+
+  // Real dashboard tests honor existing permissions and never create contacts.
+  const testSend = async (key, address, expected) => {
+    const response = await service.worker.fetch(new Request(env.APP_URL + '/p/one/templates/' + key + '/test', {
+      method: 'POST', headers: { origin: env.APP_URL, cookie: 'mr_session=admin' },
+      body: new URLSearchParams({ test_to: address, orig_locale: 'en', orig_variant: 'default' }),
+    }), env);
+    assert.equal(response.status, 302);
+    const location = new URL(response.headers.get('location'), env.APP_URL);
+    assert.ok(location.searchParams.has(expected), location.href);
+  };
+  await testSend('login', 'test-auth@example.test', 'ok');
+  await testSend('welcome', 'test-update@example.test', 'ok');
+  assert.deepEqual(sent.slice(beforeReuse), ['login', 'welcome']);
+  await testSend('welcome', 'OPTED-OUT@example.test', 'err');
+  await sql("INSERT INTO suppressions VALUES ('one','test-blocked@example.test','manual',NULL,1)").run();
+  await testSend('welcome', 'test-blocked@example.test', 'err');
+  await service.upsertTemplate(env, product, 'topic', {
+    stream: 'updates', topic: 'news', variants: [{ subject: 'News', text: 'News' }],
+  });
+  await sql("UPDATE topics SET default_subscribed=0 WHERE product_id='one' AND key='news'").run();
+  await testSend('topic', 'test-topic@example.test', 'err');
+  assert.equal(sent.length, beforeReuse + 2);
+  assert.equal(await sql("SELECT COUNT(*) AS n FROM contacts WHERE email LIKE 'test-%'").first('n'), 0);
+  assert.equal(await sql("SELECT COUNT(*) AS n FROM messages WHERE to_email LIKE 'test-%' AND contact_id IS NOT NULL").first('n'), 0);
+  console.log('Passed automation, goal attribution, enrollment edits, template stream and test recipient safety checks.');
 } finally {
   globalThis.fetch = originalFetch;
   await platform.dispose();

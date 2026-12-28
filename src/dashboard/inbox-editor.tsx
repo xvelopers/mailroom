@@ -7,6 +7,7 @@ import { inboxPath, messagePath } from './inbox-views';
 import { Alert } from './ui/alert';
 import { Button, buttonVariants } from './ui/button';
 import { Field, FieldLabel } from './ui/field';
+import { InfoTip } from './ui/info-tip';
 import { Input } from './ui/input';
 import { FormSelect } from './form-select';
 import { Checkbox } from './ui/checkbox';
@@ -35,6 +36,7 @@ export function MessageEditor({ editor, reply }: { editor: EditorData; reply?: b
           <label className="ml-1 inline-flex items-center gap-2 text-xs">
             <Checkbox name="rich" value="1" defaultChecked={!!draft?.rich} /> Rich text
           </label>
+          <InfoTip label="Rich text" text="Select text and choose a formatting button. Check the preview before sending. With rich text off, the recipient sees the formatting marks as typed." />
           {snippets.length > 0 && <FormSelect className="max-w-48" aria-label="Insert saved text" data-insert>
             <option value="">Insert saved text</option>
             {snippets.map(item => <option key={item.id} data-kind={item.kind} value={item.body}>{item.kind === 'signature' ? 'Signature · ' : ''}{item.name}</option>)}
@@ -51,7 +53,7 @@ export function MessageEditor({ editor, reply }: { editor: EditorData; reply?: b
         </div>
       </Field>
       {suggest && <div className="space-y-2 rounded-md border p-3">
-        <p className="text-xs leading-relaxed text-muted-foreground">Suggest a reply sends up to 6,000 characters of this email to Cloudflare Workers AI. Review the suggestion before inserting it.</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">This shares up to 6,000 characters of the email with Cloudflare Workers AI. Review the suggestion before inserting it.</p>
         <Button type="button" size="sm" variant="outline" data-suggest={suggest}><Sparkles /> Suggest a reply</Button>
         <p data-ai-output aria-live="polite" className="text-sm whitespace-pre-wrap wrap-anywhere" />
         <div data-ai-actions hidden>
@@ -60,7 +62,7 @@ export function MessageEditor({ editor, reply }: { editor: EditorData; reply?: b
         </div>
       </div>}
       <Field>
-        <FieldLabel htmlFor={id + '-files'}>Attachments</FieldLabel>
+        <FieldLabel htmlFor={id + '-files'} help="Files upload when you send. Drafts omit attachments and the sent copy lists only their filenames.">Attachments</FieldLabel>
         <Input id={id + '-files'} type="file" name="attachments" multiple accept=".txt,.csv,.pdf,.png,.gif,.jpg,.jpeg,.webp" />
         <p className="text-xs text-muted-foreground">Up to three PDFs, images, text or CSV files, 5 MB total. Reattach files when reopening a draft.</p>
       </Field>
@@ -98,7 +100,7 @@ export function Compose({ editor, token, addresses, ready, region, support }: {
         <a className="ml-1 underline" href={inboxPath(slug, { view: 'setup' })}>Open inbox settings</a>}</Alert> : (
         <form method="post" encType="multipart/form-data" action={inboxPath(slug) + '/compose'} className="space-y-4">
           <input type="hidden" name="compose_token" value={token} />
-          <Field><FieldLabel htmlFor="compose-from">From</FieldLabel>
+          <Field><FieldLabel htmlFor="compose-from" help="Choose the project mailbox recipients will see as the sender. Their replies return to this address.">From</FieldLabel>
             <FormSelect id="compose-from" name="from" required defaultValue={draft?.from_email ?? addresses[0]}>
               {draft && !addresses.includes(draft.from_email) && <option value="">Choose a new sender</option>}
               {addresses.map(address => <option key={address} value={address}>{address}</option>)}
@@ -145,7 +147,7 @@ export function SavedText({ slug, items }: { slug: string; items: Snippet[] }) {
     <div className="space-y-5">
       <form method="post" action={action} className="space-y-3">
         <p className="text-sm text-muted-foreground">Private to your account in this project. Save with the same type and name to replace an entry.</p>
-        <Field><FieldLabel htmlFor="text-kind">Type</FieldLabel>
+        <Field><FieldLabel htmlFor="text-kind" help="A saved reply inserts reusable text at the cursor. A signature adds a blank line after the preceding text. Choose either from Insert saved text while composing.">Type</FieldLabel>
           <FormSelect name="kind" id="text-kind"><option value="reply">Saved reply</option><option value="signature">Signature</option></FormSelect>
         </Field>
         <Field><FieldLabel htmlFor="text-name">Name</FieldLabel><Input name="name" id="text-name" required maxLength={64} /></Field>

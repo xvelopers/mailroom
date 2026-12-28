@@ -6,6 +6,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardTitle } from './ui/card';
 import { Field, FieldLabel } from './ui/field';
+import { InfoTip } from './ui/info-tip';
 import { FormSelect } from './form-select';
 
 export function CloudflareSettings({ product, status, zones, oauth, error }: {
@@ -25,7 +26,10 @@ export function CloudflareSettings({ product, status, zones, oauth, error }: {
     <Card className="space-y-3 scroll-mt-16" id="cloudflare">
       <CardTitle>Cloudflare</CardTitle>
       <dl className="kv">
-        <dt>Status</dt>
+        <dt className="flex items-center gap-1">
+          Status
+          <InfoTip label="Cloudflare connection" text="This checks Mailroom’s access to the project’s DNS zone. Verify sending domains and incoming mail separately. Disconnecting leaves existing DNS records and routing in place." />
+        </dt>
         <dd className="flex flex-wrap items-center gap-1.5">
           <Badge variant={status?.status === 'connected' ? 'success' : connected ? 'warning' : 'secondary'}>{label}</Badge>
           {connected && status.credential_type === 'legacy' && <Badge>migrated</Badge>}
@@ -41,7 +45,9 @@ export function CloudflareSettings({ product, status, zones, oauth, error }: {
       {zones.length > 0 && (
         <form method="post" action={`${action}/zone`} className="space-y-2">
           <Field>
-            <FieldLabel htmlFor="cloudflare-zone">Zone for {product.domain}</FieldLabel>
+            <FieldLabel htmlFor="cloudflare-zone" helpLabel="Cloudflare zone" help="Choose the account managing this exact domain. Mailroom uses this zone to publish sending records and configure email routing when you enable the inbox.">
+              Zone for {product.domain}
+            </FieldLabel>
             <FormSelect id="cloudflare-zone" name="zone_id" defaultValue={status?.zone_id ?? ''} required>
               <option value="" disabled>Choose a zone</option>
               {zones.map((zone) => <option key={zone.id} value={zone.id}>{zone.name} · {zone.account.name}</option>)}

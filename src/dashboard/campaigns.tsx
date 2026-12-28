@@ -6,13 +6,13 @@ import { htmlToText } from '../lib/render';
 import { HttpError, newId, now } from '../lib/util';
 import { canManageProject } from '../services/access';
 import {
-  BATCH_SIZE, campaignMetrics, campaignRecipients, cancelCampaign, createCampaign, getCampaign,
+  BATCH_SIZE, campaignExclusions, campaignMetrics, campaignRecipients, cancelCampaign, createCampaign, getCampaign,
   listCampaigns, scheduleCampaign, type Campaign, type Metrics,
 } from '../services/campaigns';
 import { exportContacts, importContacts, MAX_CSV } from '../services/contactCsv';
 import { listEventTypes } from '../services/events';
 import { activities, audience, listSegments, previewSegment, saveSegment, type Filters } from '../services/segments';
-import { listTemplates, listTopics, listVariants, requireTemplate } from '../services/templates';
+import { listTemplates, listTopics, listVariants, renderVariant, requireTemplate } from '../services/templates';
 import { contactPath } from './contact-timeline';
 import { DetailPage, form, go, productNav, requirePageProject, str, type C, type DashEnv } from './routes';
 import { projectPath } from './shell';
@@ -21,6 +21,7 @@ import { Button, buttonVariants } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 import { DataTable } from './ui/data-table';
 import { Field, FieldLabel } from './ui/field';
+import { InfoTip } from './ui/info-tip';
 import { Input } from './ui/input';
 import { FormSelect } from './form-select';
 
@@ -32,18 +33,19 @@ const secondary = buttonVariants({ variant: 'outline', size: 'sm' });
 const heading = 'text-base font-semibold tracking-tight';
 const utc = (n: number) => new Date(n).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 const currentPage = (c: C) => Math.min(1_000_000, Math.max(0, parseInt(c.req.query('page') ?? '', 10) || 0));
-const canEdit = (c: C) => c.get('role') !== 'viewer';
+const canEdit = (c: C) => canManageProject(c) || c.get('role') === 'editor';
 
-function Labeled({ id, label, children }: { id: string; label: string; children: ReactNode }) {
-  return <Field><FieldLabel htmlFor={id}>{label}</FieldLabel>{children}</Field>;
+type FieldInfo = { id: string; label: string; help: string };
+function Labeled({ id, label, help, children }: FieldInfo & { children: ReactNode }) {
+  return <Field><FieldLabel htmlFor={id} help={help}>{label}</FieldLabel>{children}</Field>;
 }
 
-function Choices({ id, label, value, options, empty }: {
-  id: string; label: string; value?: string; options: [string, string][]; empty?: string;
+function Choices({ value, options, empty, disabled, ...field }: FieldInfo & {
+  value?: string; options: [string, string][]; empty?: string; disabled?: boolean;
 }) {
   return (
-    <Labeled id={id} label={label}>
-      <FormSelect id={id} name={id} defaultValue={value} required={!empty}>
+    <Labeled {...field}>
+      <FormSelect id={field.id} name={field.id} defaultValue={value} required={!empty} disabled={disabled}>
         {empty && <option value="">{empty}</option>}
         {options.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </FormSelect>
@@ -52,13 +54,32 @@ function Choices({ id, label, value, options, empty }: {
 }
 
 function Pager({ url, page, more }: { url: string; page: number; more: boolean }) {
+  const prefix = url + (url.includes('?') ? '&' : '?') + 'page=';
   return (page > 0 || more) ? (
     <nav aria-label="Pagination" className={actions}>
-      {page > 0 && <a className={secondary} href={url + '?page=' + (page - 1)}>Previous</a>}
+      {page > 0 && <a className={secondary} href={prefix + (page - 1)}>Previous</a>}
       <span className={muted}>Page {page + 1}</span>
-      {more && <a className={secondary} href={url + '?page=' + (page + 1)}>Next</a>}
+      {more && <a className={secondary} href={prefix + (page + 1)}>Next</a>}
     </nav>
   ) : null;
+}
+
+function filterSummary(f: Filters, topicName?: string) {
+  return [
+    f.locale && 'Locale ' + f.locale,
+    f.attribute && f.attribute + ' = ' + f.value,
+    f.topic && 'Subscribed to ' + (topicName || f.topic),
+    f.event && (f.withoutEvent ? 'No ' : 'Recorded ') + f.event,
+    f.activity && activities[f.activity as keyof typeof activities],
+    f.days && 'Last ' + f.days + (f.days === 1 ? ' day' : ' days'),
+  ].filter(Boolean).join(' · ');
+}
+
+function duration(count: number) {
+  const minutes = Math.ceil(count / BATCH_SIZE);
+  if (minutes < 60) return minutes + (minutes === 1 ? ' minute' : ' minutes');
+  const hours = Math.floor(minutes / 60);
+  return hours + (hours === 1 ? ' hour' : ' hours') + (minutes % 60 ? ' ' + (minutes % 60) + ' min' : '');
 }
 
 async function action(c: C, back: string, run: () => Promise<{ url: string; ok: string }>) {
@@ -101,17 +122,30 @@ async function segmentPage(c: C, p: Product) {
             <input type="hidden" name="id" value={selected.id} />
             <p className={muted}>Contacts must match every filter. A blank field adds no restriction.</p>
             <div className={grid}>
-              <Labeled id="name" label="Segment name"><Input id="name" name="name" required maxLength={100} defaultValue={selected.id ? selected.name : ''} placeholder="Recent signups" /></Labeled>
-              <Labeled id="locale" label="Locale"><Input id="locale" name="locale" defaultValue={f.locale} placeholder={p.default_locale} /></Labeled>
-              <Choices id="topic" label="Subscribed to" options={topics.map(t => [t.key, t.name])} empty="Any topic" value={f.topic} />
-              <Labeled id="attribute" label="Contact attribute"><Input id="attribute" name="attribute" defaultValue={f.attribute} placeholder="plan" /></Labeled>
-              <Labeled id="value" label="Equals"><Input id="value" name="value" defaultValue={f.value} placeholder="free" /></Labeled>
-              <Choices id="activity" label="Email activity" options={Object.entries(activities)} empty="Any activity" value={f.activity} />
-              <Choices id="event" label="Event" options={events.map(e => [e.name, e.name])} empty="Any event" value={f.event} />
-              <Choices id="withoutEvent" label="Event condition" options={[['0', 'Occurred'], ['1', 'Did not occur']]} value={f.withoutEvent ? '1' : '0'} />
-              <Labeled id="days" label="Event and activity window (days)"><Input id="days" name="days" type="number" min={1} max={3650} defaultValue={f.days} placeholder="All time" /></Labeled>
+              <Labeled id="name" label="Segment name" help="Give this audience a unique name you’ll recognize when creating a campaign.">
+                <Input id="name" name="name" required maxLength={100} defaultValue={selected.id ? selected.name : ''} placeholder="Recent signups" />
+              </Labeled>
+              <Labeled id="locale" label="Locale" help={'Match an exact locale such as en or en-GB. Contacts without one use the project default, ' + p.default_locale + '.'}>
+                <Input id="locale" name="locale" defaultValue={f.locale} placeholder={p.default_locale} />
+              </Labeled>
+              <Choices id="topic" label="Subscribed to" help="Filter by topic preferences and defaults. Topic-only signups must have explicitly joined the selected topic."
+                options={topics.map(t => [t.key, t.name])} empty={topics.length ? 'Any topic' : 'No topics yet'} value={f.topic} />
+              <Labeled id="attribute" label="Contact attribute" help="Use a top-level attribute name exactly as it appears in the contact record, such as plan.">
+                <Input id="attribute" name="attribute" defaultValue={f.attribute} placeholder="plan" />
+              </Labeled>
+              <Labeled id="value" label="Equals" help="Enter an exact, case-sensitive value. For a yes or no attribute, enter true or false.">
+                <Input id="value" name="value" defaultValue={f.value} placeholder="free" />
+              </Labeled>
+              <Choices id="activity" label="Email activity" help="Sent means Mailroom sent the contact an email. No recorded opens or clicks also includes people who received only untracked mail."
+                options={Object.entries(activities)} empty="Any activity" value={f.activity} />
+              <Choices id="event" label="Event" help="Choose a named event reported by your app. Add new event names under Events."
+                options={events.map(e => [e.name, e.name])} empty={events.length ? 'Any event' : 'No events yet'} value={f.event} />
+              <Choices id="withoutEvent" label="Event condition" help="Occurred requires at least one matching event. Did not occur excludes people with that event during the selected period."
+                options={[['0', 'Occurred'], ['1', 'Did not occur']]} value={f.withoutEvent ? '1' : '0'} disabled={!events.length} />
+              <Labeled id="days" label="Lookback window (days)" help="Limit both the event and email activity filters to the last 1–3,650 days. Leave blank for all recorded history.">
+                <Input id="days" name="days" type="number" min={1} max={3650} defaultValue={f.days} placeholder="All time" />
+              </Labeled>
             </div>
-            <p className={muted}>Activity filters use recorded events only. An untracked message has no recorded opens or clicks.</p>
             <div className={actions}>
               <Button type="submit">Save and preview</Button>
               {selected.id && <Button type="submit" formAction={root + '/delete'} formNoValidate variant="destructive" data-confirm="Delete this saved segment? Contacts and campaigns will stay intact.">Delete segment</Button>}
@@ -122,11 +156,17 @@ async function segmentPage(c: C, p: Product) {
         <section className="space-y-3">
           <div className={actions}>
             <h2 className={heading}>{selected.name}</h2>
-            <Badge>{preview.total} matching</Badge><Badge>{preview.blocked} ineligible for these updates</Badge>
+            <Badge>{preview.total} matching</Badge>
+            <Badge variant={preview.total > preview.blocked ? 'success' : 'secondary'}>{preview.total - preview.blocked} eligible</Badge>
+            {preview.blocked > 0 && <Badge variant="warning">{preview.blocked} excluded</Badge>}
+            <InfoTip label="Segment eligibility" text="Eligibility uses the selected topic, or general updates if you choose no topic. Campaign review checks the template’s topic and consent rules again." />
+            {selected.id && edit && preview.total > 0 && <a className={buttonVariants({ size: 'sm' })}
+              href={projectPath(p.slug, 'campaigns') + '?segment=' + selected.id}>Use in campaign</a>}
             {selected.id && edit && <a download className={secondary} href={csv + '?id=' + selected.id}>Export segment</a>}
           </div>
-          <p className={muted}>Showing up to 25 matches. Campaign review also checks the email template’s topic.</p>
-          <DataTable label="Matching contacts" data={preview.sample} empty="No matching contacts." columns={[
+          {selected.id && <p className={muted}>{filterSummary(f, topics.find(t => t.key === f.topic)?.name)}</p>}
+          {preview.total > preview.sample.length && <p className={muted}>Showing the first {preview.sample.length} of {preview.total} matches by email.</p>}
+          <DataTable label="Matching contacts" data={preview.sample} empty={selected.id ? 'No contacts match all saved filters.' : 'No contacts yet.'} columns={[
             { header: 'Contact', id: 'contact', cell: ({ row }) => <a className={link} href={contactPath(p.slug, row.original.id)}>{row.original.email}</a> },
             { header: 'Locale', id: 'locale', cell: ({ row }) => row.original.locale || p.default_locale },
             { header: 'Updates', id: 'updates', cell: ({ row }) => <Badge variant={row.original.reason ? 'warning' : 'success'}>{row.original.reason || 'Eligible'}</Badge> },
@@ -142,7 +182,9 @@ async function segmentPage(c: C, p: Product) {
           <p className={muted}>{canManageProject(c) ? 'Verify external IDs against your app before importing. They can grant access through signed login links.' : 'Only project managers can import external IDs. Remove that column before uploading.'}</p>
           <p className={muted}>Imports update contacts by email and preserve opt-outs. Only import people who agreed to receive updates. Limit 1,000 contacts and 1 MiB per file.</p>
           <form method="post" encType="multipart/form-data" action={root + '/import'} className="flex flex-wrap items-end gap-3">
-            <Labeled id="csv-file" label="Contacts file"><Input type="file" id="csv-file" name="file" accept=".csv,text/csv" required /></Labeled>
+            <Labeled id="csv-file" label="Contacts file" help="Choose a UTF-8 CSV with an email header. The whole file must pass validation before any contacts change.">
+              <Input type="file" id="csv-file" name="file" accept=".csv,text/csv" required />
+            </Labeled>
             <Button type="submit" variant="outline">Import contacts</Button>
           </form>
         </section>}
@@ -154,17 +196,27 @@ async function segmentPage(c: C, p: Product) {
 async function campaignIndex(c: C, p: Product) {
   const root = projectPath(p.slug, 'campaigns');
   const page = currentPage(c);
-  const [rows, templates] = await Promise.all([listCampaigns(c.env, p.id, page), listTemplates(c.env, p.id)]);
+  const chosen = canEdit(c) ? c.req.query('segment') : undefined;
+  const [rows, templates, segments] = await Promise.all([
+    listCampaigns(c.env, p.id, page), canEdit(c) ? listTemplates(c.env, p.id) : [], chosen ? listSegments(c.env, p.id) : [],
+  ]);
+  const selected = chosen ? audience(segments, chosen) : null;
   const updates = templates.filter(t => t.stream === 'updates' && t.variant_list);
   return DetailPage(c, productNav(p, 'campaigns'), {
     title: 'Campaigns',
     metadata: 'Send a one-time update or compare two template variants.',
-    actions: <a href={projectPath(p.slug, 'segments')} className={secondary}>Manage segments</a>,
+    actions: <a href={projectPath(p.slug, 'segments')} className={secondary}>{canEdit(c) ? 'Manage segments' : 'View segments'}</a>,
     children: (
       <>
         {canEdit(c) && (updates.length ? (
           <form method="get" action={root + '/new'} className="grid items-end gap-3 p-4 sm:grid-cols-[minmax(0,20rem)_auto] sm:justify-start sm:px-6">
-            <Choices id="template" label="Updates template" options={updates.map(t => [t.key, t.name + ' · ' + (t.topic || 'All updates')])} />
+            {selected && <div className={actions + ' sm:col-span-2'}>
+              <input type="hidden" name="segment" value={selected.id} />
+              <Badge>Audience · {selected.name}</Badge>
+              <a className={secondary} href={root}>Clear audience</a>
+            </div>}
+            <Choices id="template" label="Updates template" help="Choose a template with saved content. The topic determines which subscriptions the campaign checks. Authentication emails cannot be used."
+              options={updates.map(t => [t.key, t.name + ' · ' + (t.topic || 'All updates')])} />
             <Button type="submit">New campaign</Button>
           </form>
         ) : <p className={muted}>To start, <a className={link} href={projectPath(p.slug, 'templates')}>create an updates template</a> with at least one version.</p>)}
@@ -175,7 +227,7 @@ async function campaignIndex(c: C, p: Product) {
           { header: 'Scheduled', id: 'time', cell: ({ row }) => row.original.scheduled_at ? utc(row.original.scheduled_at) : '—' },
           { header: 'Sent', accessorKey: 'sent' },
         ]} />
-        <Pager url={root} page={page} more={rows.length > 25} />
+        <Pager url={selected ? root + '?segment=' + selected.id : root} page={page} more={rows.length > 25} />
       </>
     ),
   });
@@ -192,34 +244,77 @@ async function newCampaign(c: C, p: Product) {
     listVariants(c.env, template.id), listSegments(c.env, p.id), listEventTypes(c.env, p.id),
   ]);
   const names = [...new Set(variants.map(v => v.variant))];
+  const selected = audience(segments, c.req.query('segment') || '');
   const options: [string, string][] = names.map(name => [name, name + ' · ' + variants.filter(v => v.variant === name).map(v => v.locale).join(', ')]);
   return DetailPage(c, productNav(p, 'campaigns'), {
     title: 'New campaign',
-    back: { href: root, label: 'Back to campaigns' },
+    back: { href: selected.id ? root + '?segment=' + selected.id : root, label: 'Back to campaigns' },
     metadata: <><Badge>{template.name}</Badge><span>{template.topic || 'All updates'}</span></>,
     children: (
       <form method="post" action={root} className="space-y-5">
         <input type="hidden" name="nonce" value={newId('draft')} />
         <input type="hidden" name="template" value={template.key} />
         <div className={grid}>
-          <Labeled id="name" label="Campaign name"><Input id="name" name="name" required maxLength={100} placeholder="Monthly product news" /></Labeled>
-          <Choices id="segment" label="Audience" options={segments.map(s => [s.id, s.name])} empty="All contacts" />
-          <Choices id="goal" label="Conversion event" options={goals.map(e => [e.name, e.name])} empty="No goal" />
-          <Choices id="a" label="Version A" options={options} value={names.includes('default') ? 'default' : names[0]} />
-          <Choices id="b" label="Version B" options={options} empty="No split test" />
-          {template.topic && <Choices id="consent" label="Topic consent" value="explicit"
+          <Labeled id="name" label="Campaign name" help="An internal name for reports. Recipients see the subject in the template.">
+            <Input id="name" name="name" required maxLength={100} placeholder="Monthly product news" />
+          </Labeled>
+          <Choices id="segment" label="Audience" help="Pick a saved segment or review all contacts. Only recipients eligible at review can receive this email."
+            options={segments.map(s => [s.id, s.name])} empty="All contacts" value={selected.id} />
+          <Choices id="goal" label="Conversion event" help="A matching event within seven days counts once for the most recent campaign with that goal. Leave off if you only need delivery results."
+            options={goals.map(e => [e.name, e.name])} empty={goals.length ? 'No goal' : 'No events yet'} disabled={!goals.length} />
+          <Choices id="a" label="Version A" help="The main template variant. Mailroom picks the closest available language for each contact."
+            options={options} value={names.includes('default') ? 'default' : names[0]} />
+          <Choices id="b" label="Version B" help={names.length > 1
+            ? 'Choose a different version to randomly split eligible recipients 50/50. At least two recipients are required.'
+            : 'Create a second named variant in Templates to compare two versions.'}
+            options={names.length > 1 ? options : []} empty="No split test" disabled={names.length < 2} />
+          {template.topic && <Choices id="consent" label="Topic consent" value="explicit" help="Only explicit opt-ins requires a saved subscription. Including the topic default can add people without a saved preference. Topic-only signups always need an explicit subscription."
             options={[['explicit', 'Only explicit opt-ins'], ['preferences', 'Include the topic default']]} />}
         </div>
-        <p className={muted}>{template.topic
-          ? 'Explicit opt-ins require a saved subscription to this topic. Including the topic default can reach more contacts. Topic-only signups always need an explicit subscription.'
-          : 'This template has no topic. Topic-only signups are excluded.'}</p>
-        <p className={muted}>Choose a second variant for a random 50/50 split. Each contact receives one version in the closest available language.</p>
-        <FieldLabel className={actions}><Checkbox name="track" value="1" /> Track opens and link clicks in HTML email</FieldLabel>
-        <p className={muted}>Enable tracking only when you have permission. The review step saves a copy of the selected versions and matching recipients. No email goes out until you schedule it.</p>
+        {names.length === 1 && <p className={muted}>
+          To compare two versions, <a className={link} href={projectPath(p.slug, 'templates') + '/' + template.key} target="_blank" rel="noopener">duplicate a template variant</a> in a new tab, save it and refresh this form.
+        </p>}
+        {!template.topic && <p className={muted}>This template has no topic. Topic-only signups are excluded.</p>}
+        <div className={actions}>
+          <FieldLabel className={actions}><Checkbox name="track" value="1" /> Track opens and link clicks in HTML email</FieldLabel>
+          <InfoTip label="Email tracking" text="Enable only with permission. Mailroom adds an image and tracks eligible links to your site. Image blocking and automated scans can affect results." />
+        </div>
+        <p className={muted}>Review saves the selected versions and recipients in a draft. No email goes out until you schedule it.</p>
         <Button type="submit" disabled={!names.length}>Review recipients</Button>
       </form>
     ),
   });
+}
+
+function CampaignPreview({ product, version }: { product: Product; version: TemplateVariant }) {
+  // Use only the campaign snapshot and fictional data. Keep links inert and
+  // convert HTML to text so reviewing a draft never loads remote images.
+  const email = 'alex@example.test';
+  const original = version.text || htmlToText(version.html || '');
+  let preview;
+  try {
+    preview = renderVariant(version, {
+      product: { name: product.name, domain: product.domain },
+      user: { first_name: 'Alex', email }, email,
+      preferences_url: '#preferences', unsubscribe_url: '#unsubscribe',
+    }, { loginUrl: () => '#sign-in' });
+  } catch {
+    return <p className={muted}>Unable to preview {version.variant} · {version.locale}. Check the saved template before scheduling.</p>;
+  }
+  const text = preview.text || htmlToText(preview.html || '');
+  return (
+    <div className="min-w-0 space-y-2 wrap-anywhere">
+      <Badge>{version.variant} · {version.locale}</Badge>
+      <h3 className="text-sm font-medium">{preview.subject}</h3>
+      <p className="max-h-48 overflow-auto text-sm whitespace-pre-wrap text-muted-foreground">{text}</p>
+      {(preview.subject !== version.subject || text !== original) && (
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer hover:text-foreground">Show template variables</summary>
+          <p className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap">{version.subject}{'\n\n'}{original}</p>
+        </details>
+      )}
+    </div>
+  );
 }
 
 function Results({ rows, c }: { rows: Metrics[]; c: Campaign }) {
@@ -250,14 +345,23 @@ async function campaignDetail(c: C, p: Product, id: string) {
   const root = projectPath(p.slug, 'campaigns');
   const campaign = await getCampaign(c.env, p.id, id);
   const page = currentPage(c);
-  const [results, recipients] = await Promise.all([
-    campaignMetrics(c.env, campaign), campaignRecipients(c.env, campaign, page),
+  const view = c.req.query('recipients') || 'all';
+  const [results, recipients, reasons] = await Promise.all([
+    campaignMetrics(c.env, campaign), campaignRecipients(c.env, campaign, page, view), campaignExclusions(c.env, campaign),
   ]);
   const eligible = results.reduce((sum, r) => sum + r.eligible, 0);
   const excluded = results.reduce((sum, r) => sum + r.excluded, 0);
+  const pending = results.reduce((sum, r) => sum + r.pending, 0);
+  const skipped = results.reduce((sum, r) => sum + r.suppressed, 0);
+  const filters = filterSummary(JSON.parse(campaign.filters));
+  const views: [string, string, number][] = [
+    ['all', 'All', eligible + excluded], ['eligible', 'Eligible at review', eligible], ['excluded', 'Excluded', excluded],
+  ];
+  if (skipped || view === 'skipped') views.push(['skipped', 'Skipped at send', skipped]);
   const draft = campaign.status === 'draft';
   const cancellable = draft || ['scheduled','running'].includes(campaign.status);
   const url = root + '/' + campaign.id;
+  const recipientUrl = (v: string) => v === 'all' ? url : url + '?recipients=' + encodeURIComponent(v);
   const { template, variants, explicit } = JSON.parse(campaign.content) as { template: Template; variants: TemplateVariant[]; explicit?: boolean };
   const enough = eligible >= (campaign.variant_b ? 2 : 1);
   return DetailPage(c, productNav(p, 'campaigns'), {
@@ -272,49 +376,71 @@ async function campaignDetail(c: C, p: Product, id: string) {
     children: (
       <>
         <div className={actions}>
-          <Badge variant="success">{eligible} eligible at review</Badge>
-          <Badge>{excluded} excluded</Badge>
+          <Badge variant={eligible ? 'success' : 'warning'}>{eligible} eligible at review</Badge>
+          {excluded > 0 && <a className={link} href={recipientUrl('excluded') + '#recipients'}>{excluded} excluded</a>}
           {template.topic && <Badge>{explicit ? 'Explicit opt-ins only' : 'Topic default included'}</Badge>}
           {campaign.variant_b && <Badge>Random 50/50 split</Badge>}
           <Badge>Tracking {campaign.track ? 'on' : 'off'}</Badge>
           {campaign.goal && <Badge>Goal · {campaign.goal}</Badge>}
         </div>
+        {filters && <p className={muted}>{filters}</p>}
+        {reasons.length > 0 && <p className={muted}>
+          {reasons.map(r => r.reason + ' · ' + r.count).join('   /   ')}
+        </p>}
+        {cancellable && enough && pending > 0 && <p className={muted}>
+          Allow about {duration(pending)} for {pending} {pending === 1 ? 'recipient' : 'recipients'} at up to {BATCH_SIZE} per minute.
+          {' '}Other campaigns share this capacity and may extend delivery.
+        </p>}
         <details className="border-y py-4" open={draft}>
           <summary className="cursor-pointer text-sm font-medium">{template.name} · {template.topic || 'All updates'}</summary>
-          <div className="mt-4 grid min-w-0 gap-4 md:grid-cols-2">
-            {variants.map(v => (
-              <div key={v.id} className="min-w-0 space-y-2">
-                <Badge>{v.variant} · {v.locale}</Badge>
-                <h3 className="text-sm font-medium wrap-anywhere">{v.subject}</h3>
-                <p className="max-h-48 overflow-auto text-sm whitespace-pre-wrap text-muted-foreground wrap-anywhere">{v.text || htmlToText(v.html || '')}</p>
-              </div>
-            ))}
+          <div className="mt-3 flex items-center gap-1 text-xs text-muted-foreground">
+            Sample text for Alex
+            <InfoTip label="Campaign preview" text="This uses a fictional contact and the versions saved with this draft. Other personal fields may be blank. Links are inactive. Changes to a template require a new draft." />
+          </div>
+          <div className="mt-3 grid min-w-0 gap-4 md:grid-cols-2">
+            {variants.map(v => <CampaignPreview key={v.id} product={p} version={v} />)}
           </div>
         </details>
         {draft && canEdit(c) && (enough ? (
-          <section className="space-y-3">
+          <section className="space-y-3 border-b pb-5">
             <h2 className={heading}>Schedule delivery</h2>
-            <p className={muted}>Only the recipients reviewed here can be sent this campaign. Mailroom rechecks the segment, address, opt-outs and suppressions at send time. All projects share up to {BATCH_SIZE} sends per minute.</p>
+            <p className={muted}>Only reviewed recipients can receive this email. Mailroom rechecks the segment, address, opt-outs and suppressions at send time.</p>
             <form method="post" action={url + '/schedule'} className="space-y-3">
               <div className="max-w-sm">
-                <Labeled id="when" label="Start time in UTC (optional)"><Input id="when" name="when" type="datetime-local" /></Labeled>
+                <Labeled id="when" label="Start time in UTC (optional)" help="Enter UTC regardless of your device time zone. Sending begins on the first available run after this time.">
+                  <Input id="when" name="when" type="datetime-local" min={new Date(now()).toISOString().slice(0, 16)} />
+                </Labeled>
               </div>
-              <p className={muted}>Leave blank to start on the next minute tick. Current time is {utc(now())}.</p>
-              <FieldLabel className={actions}><Checkbox name="confirm" required value="1" /> I reviewed the email and confirmed these recipients agreed to receive it.</FieldLabel>
+              <p className={muted}>Leave blank to start on the next available minute. Current time is {utc(now())}.</p>
+              <div className={actions}>
+                <FieldLabel className={actions}><Checkbox name="confirm" required value="1" /> I reviewed the email and confirmed these recipients agreed to receive it.</FieldLabel>
+                <InfoTip label="Confirm recipients" text="Check the recipients and content first. Cancellation stops pending sends. Messages already in flight can still arrive." />
+              </div>
               <Button type="submit">Schedule campaign</Button>
             </form>
           </section>
         ) : <p className={muted}>This campaign needs at least {campaign.variant_b ? 'two eligible contacts' : 'one eligible contact'}. Create a new draft after adjusting the audience.</p>)}
         {!draft && <Results rows={results} c={campaign} />}
-        <section className="space-y-3">
-          <h2 className={heading}>Recipients</h2>
+        <section id="recipients" className="scroll-mt-20 space-y-3">
+          <div className={actions}>
+            <h2 className={heading}>Recipients</h2>
+            <InfoTip label="Recipient status" text="Excluded contacts did not qualify when you reviewed the draft. Skipped contacts passed review but became ineligible before sending." />
+          </div>
+          {excluded + skipped > 0 && <nav aria-label="Recipient filters" className={actions}>
+            {views.map(([key, title, count]) => (
+              <a key={key} href={recipientUrl(key) + '#recipients'} aria-current={key === view ? 'page' : undefined}
+                className={buttonVariants({ variant: key === view ? 'secondary' : 'outline', size: 'sm' })}>
+                {title} ({count})
+              </a>
+            ))}
+          </nav>}
           <DataTable label="Recipients" data={recipients.slice(0, 25)} empty="No matching contacts." columns={[
             { header: 'Email', id: 'email', cell: ({ row }) => <a className={link} href={contactPath(p.slug, row.original.contact_id)}>{row.original.email}</a> },
             { header: 'Version', id: 'variant', cell: ({ row }) => row.original.status === 'excluded' ? '—' : row.original.variant },
             { header: 'Status', id: 'status', cell: ({ row }) => <Badge>{row.original.delivery || row.original.status}</Badge> },
             { header: 'Details', id: 'reason', cell: ({ row }) => row.original.reason || '—' },
           ]} />
-          <Pager url={url} page={page} more={recipients.length > 25} />
+          <Pager url={recipientUrl(view)} page={page} more={recipients.length > 25} />
         </section>
       </>
     ),

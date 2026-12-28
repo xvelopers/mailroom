@@ -18,11 +18,11 @@ export function ForwardComposer({ action, target }: {
         <form action={action} method="post" className="grid gap-4">
           <input type="hidden" name="forward_token" value={target.token} />
           <Field>
-            <FieldLabel htmlFor="forward-to">Forward to</FieldLabel>
+            <FieldLabel htmlFor="forward-to" help="Send one copy from the receiving mailbox to a single recipient. Future messages stay in your inbox.">Forward to</FieldLabel>
             <Input type="email" name="forward_to" id="forward-to" placeholder="person@example.com" autoComplete="off" maxLength={254} required />
           </Field>
           <Field>
-            <FieldLabel htmlFor="forward-note">Note (optional)</FieldLabel>
+            <FieldLabel htmlFor="forward-note" help="The recipient sees your note above the quoted message. For a private team comment, use Team & labels instead.">Note (optional)</FieldLabel>
             <Textarea name="forward_note" id="forward-note" rows={3} maxLength={FORWARD_NOTE_LIMIT} />
           </Field>
           <div className="grid min-w-0 gap-2 text-sm">

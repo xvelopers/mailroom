@@ -7,6 +7,7 @@ import { Alert } from './ui/alert';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardTitle } from './ui/card';
+import { InfoTip } from './ui/info-tip';
 import { AutomationEditor, type StepKind } from './automation-editor';
 
 export type ObserveSequenceSettings = (update: (trigger: string, exits: string) => void) => () => void;
@@ -26,6 +27,15 @@ export type SequenceFlowProps = {
 
 function emailCount(steps: StepInput[]): number {
   return steps.reduce((total, step) => total + (step.template ? 1 : emailCount(step.then ?? []) + emailCount(step.else ?? [])), 0);
+}
+
+function conflictingWait(steps: StepInput[], exits: string[]): string | undefined {
+  for (const step of steps) {
+    if (step.wait_for && exits.includes(step.wait_for.event)) return step.wait_for.event;
+    if (step.template) continue;
+    const conflict = conflictingWait(step.then ?? [], exits) ?? conflictingWait(step.else ?? [], exits);
+    if (conflict) return conflict;
+  }
 }
 
 function stepTitle(step: StepInput, template?: string) {
@@ -49,11 +59,19 @@ export function SequenceFlow(props: SequenceFlowProps & { observeSettings?: Obse
   const templates = new Map(props.templates.map((template) => [template.key, template]));
   const exitEvents = exits.split(',').map((event) => event.trim()).filter(Boolean);
   const count = emailCount(steps);
+  const conflict = conflictingWait(steps, exitEvents);
 
   useEffect(() => props.observeSettings?.((trigger, exits) => {
     setTrigger(trigger);
     setExits(exits);
   }), [props.observeSettings]);
+
+  useEffect(() => {
+    if (editor || !opener.current) return;
+    // The add button becomes focusable again only after React removes the editor.
+    opener.current.focus?.();
+    opener.current = null;
+  }, [editor]);
 
   function open(key: string, kind: StepKind, button: HTMLElement) {
     opener.current = button;
@@ -63,14 +81,15 @@ export function SequenceFlow(props: SequenceFlowProps & { observeSettings?: Obse
 
   function close(removed = false) {
     setError('');
+    if (removed) opener.current = flow.current;
     setEditor(null);
-    (removed ? flow.current : opener.current)?.focus?.();
   }
 
   function validate(event: FormEvent<HTMLFormElement>) {
-    if (editor) {
+    if (editor || conflict) {
       event.preventDefault();
-      setError('Apply or cancel the current edit before saving the sequence.');
+      if (editor) setError('Finish or cancel the open step before saving the sequence.');
+      flow.current?.focus?.();
     }
   }
 
@@ -121,7 +140,7 @@ export function SequenceFlow(props: SequenceFlowProps & { observeSettings?: Obse
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <Clock3 className="size-3.5" aria-hidden="true" />
                   <span>{delay ? `Wait ${formatDelay(delay)}` : 'Immediately'} after {index ? 'the previous step' : depth ? 'the decision' : 'entry'}</span>
-                  {add(index, 'email', 'Insert step')}
+                  {add(index, !templates.size && depth < maxBranchDepth ? 'condition' : 'email', 'Insert step')}
                 </div>
                 {edit(index)}
                 <Card className="min-w-0 rounded-none p-0">
@@ -155,18 +174,19 @@ export function SequenceFlow(props: SequenceFlowProps & { observeSettings?: Obse
                         {(['then', 'else'] as const).map((branch) => {
                           const label = step.wait_for ? (branch === 'then' ? 'Event received' : 'Timed out') : (branch === 'then' ? 'Yes' : 'No');
                           const key = id + '-' + branch;
+                          const runs = props.outcomes[step.id + '/' + branch] ?? 0;
                           return (
                             <section key={branch} aria-labelledby={key} className="min-w-0 p-2.5 even:border-t @min-[38rem]:even:border-t-0 @min-[38rem]:even:border-l">
                               <h3 id={key} className="mb-2 flex flex-wrap items-center justify-between gap-1 text-xs">
                                 {label}
-                                {step.id && <Badge>{props.outcomes[step.id + '/' + branch] ?? 0} runs</Badge>}
+                                {step.id && <Badge>{runs} {runs === 1 ? 'run' : 'runs'}</Badge>}
                               </h3>
                               {lane(step[branch] ?? [], (children) => modify(index, 1, { ...step, [branch]: children }), key, depth + 1)}
                             </section>
                           );
                         })}
                       </div>
-                      <p className="border-t bg-muted/50 px-3 py-2 text-center text-xs text-muted-foreground">Both paths continue below</p>
+                      <p className="border-t bg-muted/50 px-3 py-2 text-center text-xs text-muted-foreground">Both paths rejoin here. Empty paths continue immediately.</p>
                     </div>
                   )}
                 </Card>
@@ -192,18 +212,29 @@ export function SequenceFlow(props: SequenceFlowProps & { observeSettings?: Obse
       <input type="hidden" name="revision" value={props.revision} />
       <div ref={flow} tabIndex={-1} className="min-w-0 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle id="sequence-flow-title" icon={Workflow} className="mb-0">Sequence flow</CardTitle>
-          <Badge>{count} {count === 1 ? 'email' : 'emails'}</Badge>
+          <CardTitle id="sequence-flow-title" icon={Workflow} className="mb-0">Sequence flow
+            <InfoTip label="Editing a sequence" text="Saving updates the remaining steps for current runs. Completed steps and previous path choices stay in place. Moving or removing a decision also affects both paths." />
+          </CardTitle>
+          <div className="flex items-center gap-1">
+            <Badge>{count} {count === 1 ? 'email' : 'emails'}</Badge>
+            <InfoTip label="Sequence counts" text="The total includes emails on all paths. Each run follows one path per decision. Path counts include all runs that chose that path." />
+          </div>
         </div>
+        <p className="text-xs text-muted-foreground" role="status">
+          {steps !== props.steps ? 'Unsaved changes. Choose Save sequence to keep your edits.'
+            : count === 0 ? 'Add and save at least one email before activating.'
+            : 'Select a step to edit it. Use the arrows to move it with its delay.'}
+        </p>
         {error && <Alert className="text-destructive">{error}</Alert>}
-        {!templates.size && <p className="text-sm text-muted-foreground">Create an <a href={props.templatesUrl}>updates template</a> to add emails.</p>}
+        {conflict && <Alert className="text-destructive wrap-anywhere">Remove {conflict} from stop events or change its wait step before saving.</Alert>}
+        {!templates.size && <p className="text-sm text-muted-foreground">Create an <a className="underline" href={props.templatesUrl}>updates template</a> to add emails.</p>}
         {exitEvents.length > 0 && (
           <Alert role="note" className="flex flex-wrap items-center gap-x-2 gap-y-1 border-warning/15 bg-warning-soft text-warning">
             <span className="font-medium">Stops at any point on</span>
             {exitEvents.map((event, index) => <code key={index} className="wrap-anywhere">{event}</code>)}
           </Alert>
         )}
-        <div className="flex items-center gap-2"><Zap className="size-4" /> Starts on <code>{trigger}</code></div>
+        <div className="flex flex-wrap items-center gap-2"><Zap className="size-4" /> Starts on <code className="wrap-anywhere">{trigger}</code></div>
         {lane(steps, setSteps)}
         <div className="flex items-center gap-2 text-sm"><Check className="size-4" /> Sequence ends</div>
       </div>

@@ -12,7 +12,7 @@ import { FormSelect } from './form-select';
 
 export function BrowserAlerts({ slug, publicKey }: { slug: string; publicKey?: string }) {
   return (
-    <DetailBlock title="Browser notifications" icon={Bell}>
+    <DetailBlock title="Browser notifications" icon={Bell} help="Allow notifications on each device where you want alerts. Signing out or ending your session stops alerts on that device.">
       <p className="max-w-prose text-[13px] leading-5 text-muted-foreground">Get alerts for new mail even when this tab is closed. Alerts hide the sender, subject and message.</p>
       {publicKey ? (
         <div className="grid justify-items-start gap-2.5" data-inbox-push data-url={inboxPath(slug) + '/push'} data-key={publicKey}>
@@ -40,7 +40,7 @@ export function ForwardingSettings({ product, mailboxes, rules, ready }: {
 }) {
   const base = inboxPath(product.slug) + '/forwarding';
   return (
-    <DetailBlock title="Automatic forwarding" icon={Forward}>
+    <DetailBlock title="Automatic forwarding" icon={Forward} help="Forwarding copies new mail from one inbox to an external address. The original stays in Mailroom.">
       <p className="max-w-prose text-[13px] leading-5 text-muted-foreground">Send a copy of new mail, including attachments, to a verified address. Mailroom keeps the original and skips spam.</p>
       {rules.length > 0 && (
         <ul aria-label="Forwarding addresses" className="divide-y border-y">
@@ -73,13 +73,13 @@ export function ForwardingSettings({ product, mailboxes, rules, ready }: {
         <form action={base} method="post" className="grid gap-3 pt-1" data-confirm="Forward all new non-spam messages and attachments from this mailbox to the selected recipient?">
           <div className="detail-form-grid">
             <Field>
-              <FieldLabel htmlFor="forward-mailbox">From mailbox</FieldLabel>
+              <FieldLabel htmlFor="forward-mailbox" help="This rule applies to future messages for the selected address, including plus tags. Removing the rule stops new copies.">From mailbox</FieldLabel>
               <FormSelect id="forward-mailbox" name="mailbox" required>
                 {mailboxes.map((m) => <option key={m.local_part} value={m.local_part}>{m.local_part}@{product.domain}</option>)}
               </FormSelect>
             </Field>
             <Field>
-              <FieldLabel htmlFor="forward-destination">Forward to</FieldLabel>
+              <FieldLabel htmlFor="forward-destination" help="Use an external address verified in the receiving Cloudflare account. Mailroom blocks destinations on domains it manages to prevent forwarding loops.">Forward to</FieldLabel>
               <Input type="email" name="destination" id="forward-destination" autoComplete="off" placeholder="you@example.com" required maxLength={254} />
             </Field>
           </div>

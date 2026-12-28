@@ -257,10 +257,24 @@ api.delete('/contacts/:id', async (c) => {
 api.patch('/contacts/:id/preferences', async (c) => {
   const p = await product(c);
   const b = await body(c);
+  if (!b || typeof b !== 'object' || Array.isArray(b)) throw new HttpError(422, 'Provide a preferences object.');
+  if (b.unsubscribed_all !== undefined && typeof b.unsubscribed_all !== 'boolean') {
+    throw new HttpError(422, 'unsubscribed_all must be a boolean.');
+  }
+  const { topics = {} } = b;
+  if (!topics || typeof topics !== 'object' || Array.isArray(topics)) {
+    throw new HttpError(422, 'topics must be an object.');
+  }
+  // Validate the entire patch before creating a contact or changing any preferences.
+  const updates: [string, boolean][] = [];
+  for (const [key, value] of Object.entries(topics)) {
+    if (typeof value !== 'boolean') throw new HttpError(422, 'Each topic preference must be a boolean.');
+    updates.push([key, value]);
+  }
   let ct = await findContact(c.env, p.id, c.req.param('id'));
   if (!ct && b.email) ct = await upsertContact(c.env, p.id, { id: c.req.param('id'), email: b.email, locale: b.locale });
   if (!ct) throw new HttpError(404, 'Unknown user: include `email` to create them', 'not_found');
-  for (const [k, v] of Object.entries(b.topics || {})) await setTopicSubscription(c.env, ct.id, k, !!v);
+  for (const [key, value] of updates) await setTopicSubscription(c.env, ct.id, key, value);
   if (typeof b.unsubscribed_all === 'boolean') await setUnsubscribedAll(c.env, ct.id, b.unsubscribed_all);
   return c.json(await serializeContact(c.env, (await findContact(c.env, p.id, ct.id))!));
 });

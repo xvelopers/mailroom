@@ -1,6 +1,8 @@
 import type { Hono } from 'hono';
 import { Badge } from './ui/badge';
 import { Button, buttonVariants } from './ui/button';
+import { Checkbox } from './ui/checkbox';
+import { InfoTip } from './ui/info-tip';
 import { FormSelect } from './form-select';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
@@ -14,6 +16,16 @@ import { requireProduct } from '../services/products';
 import { isAllowedEmail } from '../services/dashboardAuth';
 import { isEmail, normalizeEmail, now } from '../lib/util';
 import { ago } from './feedback';
+
+const reportMetrics = [
+  ['total', 'Total', 'Messages created in the selected period, including failed sends and messages awaiting delivery confirmation. Queued, simulated and suppressed messages are excluded.'],
+  ['delivered', 'Delivered', 'Messages whose current status confirms delivery to the receiving mail server. Resend acceptance alone does not count as delivery.'],
+  ['opened', 'Opened', 'Tracked HTML updates whose tiny image loaded at least once. Image blocking can hide opens and privacy services can load images automatically.'],
+  ['clicked', 'Clicked', 'Messages with at least one tracked link visit. Repeat clicks count once per message. Automated link scanners can also trigger a visit.'],
+  ['bounced', 'Bounced', 'Messages the receiving server returned. A permanent bounce blocks future sends to that address across projects.'],
+  ['complained', 'Complaints', 'Messages reported as spam through provider feedback. A complaint stops future updates from this project for that address.'],
+  ['failed', 'Failed', 'Messages marked failed during sending or processing. Check the delivery log and provider before retrying an uncertain send.'],
+] as const;
 
 export function registerPlatform(dash: Hono<DashEnv>) {
   dash.get('/p/:slug/reports', async (c) => {
@@ -43,16 +55,23 @@ export function registerPlatform(dash: Hono<DashEnv>) {
           complained: number;
         }>()
     ).results;
-    const metrics = ['total', 'delivered', 'opened', 'clicked', 'bounced', 'complained', 'failed'] as const;
+    const tracking = !!(await features(c.env, p.id))?.tracking;
+    const viewer = c.get('role') === 'viewer';
     return DetailPage(c, productNav(p, 'reports'), {
       title: 'Email reports',
-      metadata: <span>Last {days} days</span>,
+      metadata: (
+        <span className="inline-flex items-center gap-1">
+          Last {days} days
+          <InfoTip label="Reporting period" text="The date filter uses when Mailroom created each message. Delivery and engagement counts can change as new feedback arrives." />
+        </span>
+      ),
       actions: (
         <>
           {[7, 30].map((d) => (
             <a
               href={c.req.path + '?days=' + d}
               key={d}
+              aria-current={d === days ? 'true' : undefined}
               className={buttonVariants({ size: 'sm', variant: d === days ? 'secondary' : 'ghost' })}
             >
               {d} days
@@ -62,10 +81,12 @@ export function registerPlatform(dash: Hono<DashEnv>) {
       ),
       children: (
         <>
-          <div className="grid grid-cols-2 divide-x border-b md:grid-cols-4 xl:grid-cols-7">
-            {metrics.map((key) => (
-              <div key={key} className="space-y-2 px-5 py-5">
-                <p className="text-xs text-muted-foreground capitalize">{key}</p>
+          <div className="grid grid-cols-2 border-b md:grid-cols-4 xl:grid-cols-7">
+            {reportMetrics.map(([key, label, help]) => (
+              <div key={key} className="min-w-0 space-y-2 border-r px-4 py-4 last:border-r-0">
+                <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                  {label}<InfoTip label={label} text={help} />
+                </div>
                 <strong className="text-2xl tabular-nums">
                   {data.reduce((sum, row) => sum + row[key], 0).toLocaleString('en-US')}
                 </strong>
@@ -77,10 +98,15 @@ export function registerPlatform(dash: Hono<DashEnv>) {
               <TableHeader>
                 <TableRow>
                   <TableHead>Template</TableHead>
-                  <TableHead>Stream</TableHead>
-                  {metrics.map((k) => (
-                    <TableHead key={k} className="text-right capitalize">
-                      {k}
+                  <TableHead>
+                    <span className="inline-flex items-center gap-1">
+                      Stream
+                      <InfoTip label="Email stream" text="Auth covers sign-in and other transactional mail. Updates covers campaigns and sequences. Reply covers messages composed, answered or manually forwarded in the inbox." />
+                    </span>
+                  </TableHead>
+                  {reportMetrics.map(([key, label]) => (
+                    <TableHead key={key} className="text-right">
+                      {label}
                     </TableHead>
                   ))}
                 </TableRow>
@@ -92,9 +118,9 @@ export function registerPlatform(dash: Hono<DashEnv>) {
                     <TableCell>
                       <Badge>{r.stream}</Badge>
                     </TableCell>
-                    {metrics.map((k) => (
+                    {reportMetrics.map(([k]) => (
                       <TableCell key={k} className="text-right tabular-nums">
-                        {r[k]}
+                        {r[k].toLocaleString('en-US')}
                       </TableCell>
                     ))}
                   </TableRow>
@@ -105,17 +131,18 @@ export function registerPlatform(dash: Hono<DashEnv>) {
               <p className="py-6 text-sm text-muted-foreground">No eligible deliveries in this period.</p>
             )}
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Total excludes tests marked as simulated, suppressed addresses and queued messages. Delivered counts
-              confirmed delivery statuses. Opens and clicks count distinct messages when tracking is enabled. Mail
-              privacy tools and automated scanners can affect these counts.
+              Tracking for updates is currently {tracking ? 'on' : 'off'}. Campaigns use their own saved setting.
+              Each tracked message can count once under Opened and once under Clicked, even if it was viewed several times.
+              {!c.get('role') && <> <a className="underline underline-offset-4" href={'/p/' + p.slug + '/integrations#tracking'}>Tracking settings</a></>}
             </p>
           </DetailBlock>
           <DetailBlock title="Goals and conversions">
             <p className="text-sm text-muted-foreground">
-              Select a campaign or sequence for its goal and conversion window.
+              A conversion means a contact completed the selected goal event. Campaigns credit the latest eligible send
+              in the seven days before the event.{!viewer && ' Sequences count goals within 30 days of enrollment.'}
             </p>
             <div className="flex gap-2">
-              {(c.get('role') === 'viewer' ? ['campaigns'] : ['campaigns', 'sequences']).map((k) => (
+              {(viewer ? ['campaigns'] : ['campaigns', 'sequences']).map((k) => (
                 <a
                   key={k}
                   className={buttonVariants({ variant: 'outline', size: 'sm', className: 'capitalize' })}
@@ -215,7 +242,7 @@ export function registerPlatform(dash: Hono<DashEnv>) {
           ) : (
             <DetailBlock title="No conversations yet">
               <p className="text-sm text-muted-foreground">
-                Add the live chat widget to your website from Integrations to receive messages here.
+                {enabled ? 'New chats from your website will appear here.' : c.get('role') ? 'Ask an administrator to enable the website widget in Integrations.' : 'Enable live chat in Integrations and add the widget to your website.'}
               </p>
             </DetailBlock>
           )}
@@ -299,16 +326,23 @@ export function registerPlatform(dash: Hono<DashEnv>) {
       sidebar: (
         <>
           <DetailBlock title="Connection details">
-            <p className="text-sm">
-              Use project ID <code className="break-all">{p.id}</code> in the MAILROOM_INTEGRATIONS Worker secret.
-            </p>
-            <p className="text-sm">Stripe endpoint</p>
-            <code className="block break-all text-xs">
+            <div className="flex items-center gap-1 text-sm font-medium">
+              Project ID
+              <InfoTip label="Project ID" text="Use this ID as the key for this project in the MAILROOM_INTEGRATIONS Worker secret. Keep signing secrets out of public settings." />
+              <Button type="button" className="ml-auto" size="xs" variant="outline" data-copy="integration-project" aria-label="Copy project ID">Copy</Button>
+            </div>
+            <code id="integration-project" className="block break-all text-xs">{p.id}</code>
+            <div className="flex items-center gap-1 text-sm font-medium">
+              Stripe endpoint
+              <InfoTip label="Stripe endpoint" text="Add this URL as a webhook destination in Stripe. Store its signing secret under this project’s stripe key in MAILROOM_INTEGRATIONS." />
+              <Button type="button" className="ml-auto" size="xs" variant="outline" data-copy="integration-stripe" aria-label="Copy Stripe endpoint">Copy</Button>
+            </div>
+            <code id="integration-stripe" className="block break-all text-xs">
               {c.env.APP_URL}/billing/{p.slug}/stripe
             </code>
             <p className="text-xs text-muted-foreground">
-              Declare events in Events before enabling billing. Include the app user ID in Stripe metadata as
-              mailroom_user_id.
+              Add the billing events you need in <a className="underline underline-offset-4" href={'/p/' + p.slug + '/events'}>Events</a>.
+              Set <code>mailroom_user_id</code> in Stripe metadata to the contact’s app user ID.
             </p>
             {billingEvents.map((name) => (
               <code key={name} className="block break-all text-xs">
@@ -317,10 +351,19 @@ export function registerPlatform(dash: Hono<DashEnv>) {
             ))}
           </DetailBlock>
           <DetailBlock title="Embed on your site">
-            {opts?.signup_topic && (
-              <Textarea aria-label="Signup embed code" readOnly rows={5} value={embed('signup')} />
-            )}
-            {!!opts?.chat && <Textarea aria-label="Chat embed code" readOnly rows={5} value={embed('chat')} />}
+            {(['signup', 'chat'] as const).map(kind => {
+              if (kind === 'signup' ? !opts?.signup_topic : !opts?.chat) return null;
+              const label = kind === 'signup' ? 'Signup form' : 'Live chat';
+              return (
+                <div key={kind} className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-sm font-medium">
+                    {label}
+                    <Button type="button" size="xs" variant="outline" data-copy={'embed-' + kind} aria-label={'Copy ' + label + ' embed code'}>Copy code</Button>
+                  </div>
+                  <code id={'embed-' + kind} className="block rounded-md bg-muted p-3 text-xs wrap-anywhere">{embed(kind)}</code>
+                </div>
+              );
+            })}
             {!opts?.signup_topic && !opts?.chat && (
               <p className="text-sm text-muted-foreground">
                 Save a website origin and enable a widget to get your embed code.
@@ -334,7 +377,9 @@ export function registerPlatform(dash: Hono<DashEnv>) {
           <form method="post" className="detail-stack">
             <DetailBlock title="Email delivery">
               <Field>
-                <FieldLabel htmlFor="provider">Product emails and campaigns</FieldLabel>
+                <FieldLabel htmlFor="provider" help="This provider sends product mail, campaigns and signup confirmations. Amazon SES also reports delivery and bounce events. Resend reports acceptance or failure here.">
+                  Product emails and campaigns
+                </FieldLabel>
                 <FormSelect name="provider" id="provider" defaultValue={opts?.delivery || 'ses'}>
                   <option value="ses">Amazon SES</option>
                   <option disabled={!c.env.RESEND_API_KEY} value="resend">
@@ -343,32 +388,41 @@ export function registerPlatform(dash: Hono<DashEnv>) {
                 </FormSelect>
               </Field>
               <p className="text-xs text-muted-foreground">
-                Verify sender identities with your chosen provider. Inbox replies and dashboard sign-in still use Amazon
-                SES.
+                Verify your senders with this provider. Inbox mail and dashboard sign-in always use Amazon SES.
+                {!c.env.RESEND_API_KEY && <> Set the <code>RESEND_API_KEY</code> Worker secret to use Resend.</>}
               </p>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" name="tracking" defaultChecked={!!opts?.tracking} /> Measure opens and clicks on
-                updates
-              </label>
+              <div className="flex items-center gap-2">
+                <Checkbox id="tracking" name="tracking" defaultChecked={!!opts?.tracking} />
+                <FieldLabel htmlFor="tracking" help="Mailroom adds a tiny image and redirects eligible HTTPS links on your domain and subdomains. It records the first open and click per message for 90 days. Links with query strings and unsubscribe links stay direct.">
+                  Measure opens and clicks on updates
+                </FieldLabel>
+              </div>
               <p className="text-xs text-muted-foreground">
-                Off by default. Tracks links on your domain without query strings. Authentication mail is excluded.
-                Enable only with appropriate consent.
+                Enable only with appropriate consent. Applies to future HTML updates. Campaigns keep their own tracking choice.
+                Sign-in emails are excluded.
               </p>
             </DetailBlock>
             <DetailBlock title="Events">
-              <label className="flex flex-wrap items-center gap-2 text-sm">
-                <input type="checkbox" name="webhook" defaultChecked={!!opts?.webhook} disabled={!configured.url} />
-                Send signed delivery webhooks{' '}
+              <div className="flex flex-wrap items-center gap-2">
+                <Checkbox id="webhook" name="webhook" defaultChecked={!!opts?.webhook && !!configured.url} disabled={!configured.url} />
+                <FieldLabel htmlFor="webhook" help="Send signed status updates to your app without recipient addresses or email content. Set an HTTPS URL and a signing secret of at least 32 characters for this project in MAILROOM_INTEGRATIONS.">
+                  Send signed delivery webhooks
+                </FieldLabel>
                 <Badge>{configured.url ? new URL(configured.url).hostname : 'Setup required'}</Badge>
-              </label>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" name="stripe" defaultChecked={!!opts?.stripe} disabled={!configured.stripe} />
-                Listen for Stripe events <Badge>{configured.stripe ? 'Configured' : 'Setup required'}</Badge>
-              </label>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Checkbox id="stripe" name="stripe" defaultChecked={!!opts?.stripe && !!configured.stripe} disabled={!configured.stripe} />
+                <FieldLabel htmlFor="stripe" help="Verified billing events can start or stop email sequences. Mailroom matches existing contacts by app user ID and processes only events you declared. See Connection details for setup.">
+                  Listen for Stripe events
+                </FieldLabel>
+                <Badge>{configured.stripe ? 'Configured' : 'Setup required'}</Badge>
+              </div>
             </DetailBlock>
             <DetailBlock title="Website widgets">
               <Field>
-                <FieldLabel htmlFor="site">Allowed website origin</FieldLabel>
+                <FieldLabel htmlFor="site" help="Enter the exact HTTPS address where you will embed the widgets, without a page path. The root domain and www subdomain are separate origins.">
+                  Allowed website origin
+                </FieldLabel>
                 <Input
                   type="url"
                   name="site"
@@ -378,7 +432,9 @@ export function registerPlatform(dash: Hono<DashEnv>) {
                 />
               </Field>
               <Field>
-                <FieldLabel htmlFor="signup_topic">Double opt-in signup form</FieldLabel>
+                <FieldLabel htmlFor="signup_topic" help="Choose the topic visitors can subscribe to. They have one hour to confirm by email. This leaves their other topic choices and any global unsubscribe in place.">
+                  Double opt-in signup form
+                </FieldLabel>
                 <FormSelect id="signup_topic" name="topic" defaultValue={opts?.signup_topic ?? ''}>
                   <option value="">Disabled</option>
                   {topics.results.map((t) => (
@@ -387,14 +443,24 @@ export function registerPlatform(dash: Hono<DashEnv>) {
                     </option>
                   ))}
                 </FormSelect>
+                {!topics.results.length && <p className="text-xs text-muted-foreground">
+                  <a className="underline underline-offset-4" href={'/p/' + p.slug + '/topics'}>Create a topic</a> to enable signups.
+                </p>}
               </Field>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" name="chat" defaultChecked={!!opts?.chat} /> Enable live chat
-              </label>
+              <div className="flex items-center gap-2">
+                <Checkbox id="chat" name="chat" defaultChecked={!!opts?.chat} />
+                <FieldLabel htmlFor="chat" help="Save and paste the embed code on the allowed website. Support staff can answer visitors in Live chat. Visitor names are unverified.">
+                  Enable live chat
+                </FieldLabel>
+              </div>
               <Button type="submit">Save integrations</Button>
             </DetailBlock>
           </form>
           <DetailBlock title="Webhook deliveries">
+            {!!hooks.results.length && <p className="flex items-center gap-1 text-xs text-muted-foreground">
+              Latest message status notifications
+              <InfoTip label="Webhook retries" text="Mailroom tries to deliver each update up to six times. Enable webhooks before retrying. Retry sends the same event to your app and leaves the original email untouched." />
+            </p>}
             {!hooks.results.length && <p className="text-sm text-muted-foreground">No webhook attempts yet.</p>}
             {hooks.results.map((h) => (
               <form
@@ -404,13 +470,13 @@ export function registerPlatform(dash: Hono<DashEnv>) {
                 className="flex flex-wrap items-center gap-3 border-b py-2 text-sm"
               >
                 <input type="hidden" name="id" value={h.id} />
-                <code className="flex-1 text-xs">{h.message_id}</code>
+                <code className="min-w-0 flex-1 text-xs wrap-anywhere">{h.message_id}</code>
                 <Badge>{h.status}</Badge>
                 <span>
-                  {h.result || 'Queued'} · {h.attempts} attempts
+                  {h.result || 'Queued'} · {h.attempts} {h.attempts === 1 ? 'attempt' : 'attempts'}
                 </span>
                 {h.result !== 'delivered' && h.attempts >= 6 && (
-                  <Button type="submit" variant="outline" size="sm">
+                  <Button type="submit" variant="outline" size="sm" disabled={!opts?.webhook || !configured.url}>
                     Retry webhook
                   </Button>
                 )}
@@ -424,7 +490,7 @@ export function registerPlatform(dash: Hono<DashEnv>) {
             {billing.results.map((e) => (
               <div key={e.event_id} className="flex flex-wrap items-center gap-2 text-sm">
                 <span>{e.name}</span>
-                <code>{e.event_id}</code>
+                <code className="wrap-anywhere">{e.event_id}</code>
                 <Badge>{e.status}</Badge>
                 {ago(e.created_at)}
               </div>
@@ -490,16 +556,14 @@ export function registerPlatform(dash: Hono<DashEnv>) {
     ).results;
     return DetailPage(c, productNav(p, 'team'), {
       title: 'Team',
-      metadata: <Badge>{members.length} members</Badge>,
+      metadata: <Badge>{members.length} {members.length === 1 ? 'member' : 'members'}</Badge>,
       sidebarLabel: 'Project permissions',
       sidebar: (
         <DetailBlock title="Project roles">
-          <p className="text-sm">Support can read and reply to inbox messages and chats.</p>
-          <p className="text-sm">Viewers can read contacts, audiences, campaigns, reports and delivery logs.</p>
-          <p className="text-sm">
-            Editors can also publish campaigns, edit automations and manage contacts. They cannot access the inbox or
-            credentials.
-          </p>
+          <p className="text-sm"><strong>Viewer</strong> can read contacts, segments, campaigns, reports and delivery logs.</p>
+          <p className="text-sm"><strong>Support</strong> can send and forward inbox mail, manage internal notes and reply to visitors in live chat.</p>
+          <p className="text-sm"><strong>Editor</strong> has viewer access and can manage contacts, templates and automations, including sending campaigns.</p>
+          <p className="text-xs text-muted-foreground">Only Support gets inbox access among these roles. Platform administrators manage credentials and membership.</p>
         </DetailBlock>
       ),
       children: (
@@ -507,18 +571,22 @@ export function registerPlatform(dash: Hono<DashEnv>) {
           <DetailBlock title="Grant or update access">
             <form method="post" className="flex flex-wrap items-end gap-3">
               <Field className="min-w-48 flex-1">
-                <FieldLabel htmlFor="member">Email address</FieldLabel>
+                <FieldLabel htmlFor="member" help="Use the address the teammate signs in with. Enter an existing member’s address to update their role. Platform administrators already have access.">Email address</FieldLabel>
                 <Input type="email" name="email" id="member" required placeholder="teammate@example.com" />
               </Field>
-              <FormSelect name="role" aria-label="Role">
-                <option value="viewer">Viewer</option>
-                <option value="support">Support</option>
-                <option value="editor">Editor</option>
-              </FormSelect>
+              <Field className="min-w-32">
+                <FieldLabel htmlFor="team-role" help="Each person has one role per project. Saving a new role replaces the previous one on their next dashboard request. API key permissions stay separate.">Role</FieldLabel>
+                <FormSelect name="role" id="team-role" defaultValue="viewer">
+                  <option value="viewer">Viewer</option>
+                  <option value="support">Support</option>
+                  <option value="editor">Editor</option>
+                </FormSelect>
+              </Field>
               <Button type="submit">Save access</Button>
             </form>
             <p className="text-xs text-muted-foreground">
-              Members sign in at {c.env.APP_URL}/login. No invitation is sent automatically.
+              Share <code id="team-login" className="wrap-anywhere">{c.env.APP_URL}/login</code> with the member. No invitation is sent automatically.{' '}
+              <Button type="button" size="xs" variant="outline" data-copy="team-login">Copy sign-in link</Button>
             </p>
           </DetailBlock>
           <DetailBlock title="Members">
@@ -530,9 +598,9 @@ export function registerPlatform(dash: Hono<DashEnv>) {
             {members.map((m) => (
               <form key={m.email} className="flex items-center gap-3 border-b py-2" method="post">
                 <input type="hidden" name="email" value={m.email} />
-                <span className="flex-1 truncate text-sm">{m.email}</span>
+                <span className="min-w-0 flex-1 truncate text-sm" title={m.email}>{m.email}</span>
                 <Badge>{m.role}</Badge>
-                <Button type="submit" name="role" value="remove" variant="outline" size="sm">
+                <Button type="submit" name="role" value="remove" variant="outline" size="sm" aria-label={'Remove access for ' + m.email}>
                   Remove
                 </Button>
               </form>

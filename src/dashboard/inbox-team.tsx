@@ -3,6 +3,7 @@ import type { InboxMessage } from '../services/inbox';
 import type { Note } from '../services/inboxTools';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
+import { InfoTip } from './ui/info-tip';
 import { FormSelect } from './form-select';
 import { Textarea } from './ui/textarea';
 
@@ -32,6 +33,7 @@ export function TeamTools({ m, action, members, labels, notes }: {
                 {members.map(email => <option value={email} key={email}>{email}</option>)}
               </FormSelect>
               <Button type="submit" size="sm" variant="outline" name="action" value="assign">Assign</Button>
+              <InfoTip label="Assignment" text="Choose who should handle this message. It appears in that person’s Assigned to me folder and stays visible to the team. No email notification is sent." />
             </form>
             {m.status === 'inbox' && !m.trashed_at && <form action={action} method="post" className="flex items-center gap-2">
               <FormSelect className="flex-1" name="hours" aria-label="Snooze duration" defaultValue={snoozed ? '0' : '24'}>
@@ -40,10 +42,12 @@ export function TeamTools({ m, action, members, labels, notes }: {
                 <option value="24">One day</option><option value="72">Three days</option><option value="168">One week</option>
               </FormSelect>
               <Button type="submit" size="sm" variant="outline" name="action" value="snooze"><Clock /> {snoozed ? 'Update' : 'Snooze'}</Button>
+              <InfoTip label="Snooze" text="Move this message to Snoozed for the whole team. It returns to Inbox automatically after the selected interval. You can bring it back early." />
             </form>}
             <form action={action} method="post" className="flex items-center gap-2">
               <Input name="label" aria-label="Label" placeholder="Label name" required maxLength={40} />
               <Button type="submit" size="sm" variant="outline" name="action" value="label"><Tag /> Add label</Button>
+              <InfoTip label="Message labels" text="Add one shared label at a time. Select a label in the folder list to filter messages. Removing it here leaves other messages unchanged." />
             </form>
             {notes.map(note => <div key={note.id} className="rounded-md bg-muted p-3 wrap-anywhere">
               <p className="font-medium">{note.author} · {new Date(note.created_at).toUTCString()}</p>

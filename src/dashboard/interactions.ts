@@ -1,6 +1,84 @@
 import { cleanDomain } from '../lib/domain';
 
+// Delegate once so help works in both server-rendered pages and new editor rows.
+function bindInfoTips() {
+  const tip = document.createElement('div');
+  tip.setAttribute('role', 'tooltip');
+  tip.className = 'fixed z-[100] w-72 max-w-[calc(100vw-1.5rem)] rounded-lg bg-popover px-3 py-2.5 text-[13px] leading-5 text-popover-foreground ring-1 ring-border';
+  const title = document.createElement('strong');
+  title.className = 'mb-0.5 block font-medium';
+  const body = document.createElement('div');
+  body.className = 'text-muted-foreground';
+  tip.append(title, body);
+  let active: HTMLElement | null = null;
+  let pinned = false;
+  let timer: number | undefined;
+  const trigger = (target: EventTarget | null) => target instanceof Element ? target.closest<HTMLElement>('[data-info-tip]') : null;
+  function hide() {
+    clearTimeout(timer);
+    tip.remove();
+    active = null;
+    pinned = false;
+  }
+  function show(button: HTMLElement, pin = false) {
+    clearTimeout(timer);
+    active = button;
+    pinned = pin;
+    title.textContent = button.dataset.infoLabel!;
+    body.textContent = button.dataset.infoTip!;
+    document.body.append(tip);
+    position();
+  }
+  function position() {
+    if (!active) return;
+    const box = active.getBoundingClientRect();
+    if (!active.isConnected || box.bottom <= 0 || box.top >= innerHeight) return hide();
+    const x = box.left + (box.width - tip.offsetWidth) / 2;
+    const y = box.bottom + 8 + tip.offsetHeight > innerHeight - 12 ? box.top - tip.offsetHeight - 8 : box.bottom + 8;
+    tip.style.left = Math.max(12, Math.min(x, document.documentElement.clientWidth - tip.offsetWidth - 12)) + 'px';
+    tip.style.top = Math.max(12, y) + 'px';
+  }
+  const leave = () => {
+    if (!pinned && !active?.matches(':focus-visible')) timer = window.setTimeout(hide, 150);
+  };
+  tip.addEventListener('pointerenter', () => clearTimeout(timer));
+  tip.addEventListener('pointerleave', leave);
+  document.addEventListener('pointerover', (event) => {
+    const button = trigger(event.target);
+    if (button && event.pointerType === 'mouse' && !pinned) show(button);
+  });
+  document.addEventListener('pointerout', ({ target }) => {
+    if (active && trigger(target) === active) leave();
+  });
+  document.addEventListener('focusin', ({ target }) => {
+    const button = trigger(target);
+    if (button?.matches(':focus-visible')) show(button);
+  });
+  document.addEventListener('focusout', ({ target }) => {
+    if (target === active) hide();
+  });
+  document.addEventListener('click', ({ target }) => {
+    const button = trigger(target);
+    if (button && (button !== active || !pinned)) show(button, true);
+    else if (!tip.contains(target as Node)) hide();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (active && event.key === 'Escape') {
+      event.stopPropagation();
+      hide();
+    }
+  }, true);
+  document.addEventListener('scroll', (event) => {
+    if (!active || (event.target instanceof Element && !event.target.contains(active))) return;
+    if (pinned || active.matches(':focus-visible')) position();
+    else hide();
+  }, true);
+  window.addEventListener('resize', hide);
+  window.addEventListener('popstate', hide);
+}
+
 export function bindPageInteractions() {
+  bindInfoTips();
   document.addEventListener('submit', (event) => {
     if (!(event.target instanceof HTMLFormElement)) return;
     const message = (event.submitter as HTMLElement | null)?.dataset.confirm || event.target.dataset.confirm;
@@ -34,6 +112,17 @@ export function bindPageInteractions() {
 }
 
 export function bindPageEditors(content: HTMLElement, signal: AbortSignal) {
+  const create = content.querySelector<HTMLFormElement>('[data-new-template]');
+  const topic = create?.querySelector<HTMLInputElement>('[name="topic"]');
+  if (create && topic) {
+    const showTopic = () => {
+      topic.disabled = new FormData(create).get('stream') === 'auth';
+      topic.closest<HTMLElement>('[data-slot="field"]')!.hidden = topic.disabled;
+    };
+    create.addEventListener('mailroom-select', showTopic, { signal });
+    create.addEventListener('change', showTopic, { signal });
+    showTopic();
+  }
   bindTemplateEditor(content, signal);
 }
 
@@ -47,6 +136,32 @@ function bindTemplateEditor(content: HTMLElement, signal: AbortSignal) {
 
   const previewUrl = form.dataset.preview;
   const fields = ['subject', 'html', 'text', 'sample_data'];
+  const test = content.querySelector<HTMLButtonElement>('[data-test-send]');
+  const hint = content.querySelector<HTMLElement>('[data-test-hint]');
+  const locale = form.querySelector<HTMLInputElement>('[name="locale"]')!;
+  const variant = form.querySelector<HTMLInputElement>('[name="variant"]')!;
+  const variantError = form.querySelector<HTMLElement>('#variant-error')!;
+  const variants: [string, string][] = JSON.parse(form.dataset.variants || '[]');
+  const original = new FormData(form);
+  const validateVariant = () => {
+    const lang = locale.value.trim().replace('_', '-');
+    const name = variant.value.trim() || 'default';
+    const unchanged = original.get('orig_locale') === lang && original.get('orig_variant') === name;
+    const conflict = !unchanged && variants.some(([l, n]) => l === lang && n === name);
+    const message = conflict ? 'That variant already exists in this language. Choose a different name.' : '';
+    variant.setCustomValidity(message);
+    variantError.textContent = message;
+    variant.setAttribute('aria-invalid', String(conflict));
+  };
+  locale.addEventListener('input', validateVariant, { signal });
+  variant.addEventListener('input', validateVariant, { signal });
+  // The test endpoint uses the saved variant. Never silently send stale content.
+  const requireSave = () => {
+    if (test) test.disabled = true;
+    if (hint) hint.textContent = 'Save your changes before sending a test.';
+  };
+  form.addEventListener('input', requireSave, { signal });
+  form.elements.namedItem('sample_data')?.addEventListener('input', requireSave, { signal });
   let timer = 0;
   let revision = 0;
   signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
@@ -85,7 +200,7 @@ function bindTemplateEditor(content: HTMLElement, signal: AbortSignal) {
   for (const area of Array.from(form.elements)) {
     if (!(area instanceof HTMLTextAreaElement)) continue;
     area.addEventListener('keydown', (event) => {
-      if (event.key !== 'Tab' || event.shiftKey) return;
+      if (event.key !== 'Tab' || event.shiftKey || !event.ctrlKey) return;
       event.preventDefault();
       area.setRangeText('  ', area.selectionStart, area.selectionEnd, 'end');
       area.dispatchEvent(new Event('input'));

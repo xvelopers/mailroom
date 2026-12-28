@@ -325,6 +325,10 @@ export async function processDue(env: Env, limit = 50) {
     try {
       if (await advance(env, e, lease)) sent++;
     } catch (err) {
+      if (err instanceof HttpError && err.code === 'updates_required') {
+        await exitEnrollment(env, e.id, err.message);
+        continue;
+      }
       console.error('sequence step failed', e.id, err);
       await retryStep(env, e, lease, err instanceof HttpError ? err.message : 'Unexpected sequence step error');
     }

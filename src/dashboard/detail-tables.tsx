@@ -8,7 +8,10 @@ import { Button, buttonVariants } from './ui/button';
 import { DataTable } from './ui/data-table';
 
 export type ContactRow = Contact & { updated_at: number };
-export type EnrollmentRow = Enrollment & { email: string };
+export type EnrollmentRow = Pick<Enrollment, 'id' | 'status' | 'exit_reason' | 'enrolled_at' | 'next_run_at' | 'waiting_event'> & {
+  email: string;
+  sent_count: number;
+};
 type EventRow = EventType & { starts: string[]; stops: string[] };
 type Topic = Awaited<ReturnType<typeof listTopics>>[number];
 
@@ -106,9 +109,11 @@ export function TopicsTable({ topics, action }: { topics: Topic[]; action: strin
   );
 }
 
-export function EnrollmentsTable({ rows, trigger }: { rows: EnrollmentRow[]; trigger: string }) {
+export function EnrollmentsTable({ rows, trigger, paused }: { rows: EnrollmentRow[]; trigger: string; paused: boolean }) {
   return (
-    <DataTable label="Recent enrollments" data={rows} empty={`No enrollments yet. Send ${trigger} to POST /v1/events.`} columns={[
+    <DataTable label="Recent enrollments" data={rows} empty={paused
+      ? 'No enrollments yet. Activate the sequence to start enrolling contacts.'
+      : `No enrollments yet. Send ${trigger} to POST /v1/events.`} columns={[
       { header: 'Email', accessorKey: 'email' },
       {
         header: 'Status', id: 'status', cell: ({ row: { original: enrollment } }) => (
@@ -117,8 +122,17 @@ export function EnrollmentsTable({ rows, trigger }: { rows: EnrollmentRow[]; tri
           </div>
         ),
       },
-      { header: 'Emails sent', accessorKey: 'last_position' },
-      { header: 'Next email', id: 'next', cell: ({ row }) => row.original.status === 'active' ? ago(row.original.next_run_at) : '—' },
+      { header: 'Emails sent', accessorKey: 'sent_count' },
+      { header: 'Next step', id: 'next', cell: ({ row: { original: run } }) => {
+        if (run.status !== 'active') return '—';
+        if (paused) return 'Paused';
+        return run.waiting_event ? (
+          <div className="whitespace-normal wrap-anywhere">
+            Waiting for {run.waiting_event}
+            <div className="text-xs text-muted-foreground">Deadline {ago(run.next_run_at)}</div>
+          </div>
+        ) : ago(run.next_run_at);
+      } },
       { header: 'Entered', id: 'entered', cell: ({ row }) => <span className="small muted">{ago(row.original.enrolled_at)}</span> },
     ]} />
   );

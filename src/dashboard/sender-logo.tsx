@@ -35,17 +35,17 @@ export function SenderLogoSettings({ product, logo, records, dnsStatus, cloudfla
       </header>
       <form method="post" action={action} encType="multipart/form-data" className="space-y-3">
         <Field>
-          <FieldLabel htmlFor="sender-logo-file">Upload logo</FieldLabel>
+          <FieldLabel htmlFor="sender-logo-file" help="Mailroom hosts each uploaded logo at a public address. Earlier uploads stay available so existing DNS records keep working.">Upload logo</FieldLabel>
           <Input id="sender-logo-file" name="logo_file" type="file" accept=".svg,image/svg+xml" aria-describedby="sender-logo-file-hint" />
           <p id="sender-logo-file-hint" className="text-xs text-muted-foreground">Choose a static BIMI SVG Tiny P/S file up to 32 KB. Saving a file replaces the Logo URL with its hosted URL.</p>
         </Field>
         <Field>
-          <FieldLabel htmlFor="sender-logo-url">Logo URL</FieldLabel>
+          <FieldLabel htmlFor="sender-logo-url" help="Use a stable link to the SVG file itself. Mail providers need to download the image without signing in.">Logo URL</FieldLabel>
           <Input id="sender-logo-url" name="logo_url" type="url" defaultValue={logo?.logo_url ?? ''} placeholder="https://assets.example.com/logo.svg" aria-describedby="sender-logo-hint" />
           <p id="sender-logo-hint" className="text-xs text-muted-foreground">You can also enter a public HTTPS URL. If you add a certificate, use the same SVG it certifies.</p>
         </Field>
         <Field>
-          <FieldLabel htmlFor="sender-logo-certificate">Certificate URL</FieldLabel>
+          <FieldLabel htmlFor="sender-logo-certificate" help="A mark certificate connects your brand to its verified logo. If you have one, link to its public PEM file. Never upload a private key.">Certificate URL</FieldLabel>
           <Input id="sender-logo-certificate" name="certificate_url" type="url" defaultValue={logo?.certificate_url ?? ''} placeholder="https://assets.example.com/mark.pem" aria-describedby="sender-logo-gmail" />
           <p id="sender-logo-gmail" className="text-xs text-muted-foreground">
             Gmail requires a public VMC or CMC certificate (PEM) and an enforcing DMARC policy.{' '}

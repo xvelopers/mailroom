@@ -67,7 +67,7 @@ export function ContactActivity({ slug, timeline, role, kind }: Props & { kind?:
   const filter = filters.find(([value]) => value === kind)?.[0] ?? '';
   const rows = timeline.activity.filter((entry) => !filter || entry.kind === filter);
   return (
-    <DetailBlock title="Activity" icon={History}>
+    <DetailBlock title="Activity" icon={History} help="Filter the timeline to see what the contact did and which messages followed. Filters only change this view.">
       <nav className="flex flex-wrap gap-1" aria-label="Filter activity">
         {filters.map(([value, name]) => (
           <a key={value} href={value ? `${base}?kind=${value}` : base} aria-current={value === filter ? 'page' : undefined}
@@ -120,7 +120,7 @@ export function ContactSidebar({ slug, timeline, role }: Props) {
           </details>
         )}
       </DetailBlock>
-      <DetailBlock title="Delivery" icon={CalendarClock}>
+      <DetailBlock title="Delivery" icon={CalendarClock} help="Check delivery blocks and opt-outs here before changing a subscription. Topic changes cannot remove a block.">
         {preferences.unsubscribed_all && <Alert role="status">Unsubscribed from all updates.</Alert>}
         {suppressions.map((block) => (
           <Alert key={block.scope} role="status" className="space-y-1 border-destructive/20">
@@ -131,7 +131,7 @@ export function ContactSidebar({ slug, timeline, role }: Props) {
         ))}
         {!blocked && <p className="text-sm text-muted-foreground">No delivery blocks. Topic preferences apply to updates.</p>}
       </DetailBlock>
-      <DetailBlock title="Topic preferences" icon={SlidersHorizontal} id="preferences">
+      <DetailBlock title="Topic preferences" icon={SlidersHorizontal} id="preferences" help="A saved preference overrides that topic’s default. Only subscribe a contact who has agreed to receive these updates.">
         {blocked && <p className="text-xs text-muted-foreground">Saved preferences cannot override a delivery block or an unsubscribe from all updates.</p>}
         {preferences.topics.length ? (
           <ul className="divide-y">

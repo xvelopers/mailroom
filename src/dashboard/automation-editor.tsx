@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent } from 'react';
 import { duration, operators, validateCondition, type Condition, type StepInput } from '../lib/automation';
-import { isKey } from '../lib/util';
+import { formatDelay, isKey } from '../lib/util';
 import { Alert } from './ui/alert';
 import { Button, buttonVariants } from './ui/button';
 import { Field, FieldLabel } from './ui/field';
@@ -27,21 +27,28 @@ function value(event: { currentTarget: EventTarget }) {
   return (event.currentTarget as EventTarget & { value: string }).value;
 }
 
+function displayDuration(value: string | number) {
+  const minutes = duration(value);
+  return minutes ? formatDelay(minutes) : '0';
+}
+
 export function AutomationEditor({ id, step, initialKind, initialDelay, canBranch, events, exits,
   templates, templatesUrl, onCancel, onApply, onRemove }: EditorProps) {
   const [kind, setKind] = useState(initialKind);
   const [template, setTemplate] = useState(step?.template ?? '');
   const [variant, setVariant] = useState(step?.variant_from ?? '');
-  const [delay, setDelay] = useState(String(step?.delay ?? (kind === 'email' ? initialDelay : '0')));
+  const [customDelay, setDelay] = useState(() => step ? displayDuration(step.delay ?? 0) : undefined);
+  const delay = customDelay ?? (kind === 'email' ? initialDelay : '0');
   const [source, setSource] = useState<Condition['source']>(step?.condition?.source ?? 'contact');
   const [field, setField] = useState(step?.condition?.field ?? '');
   const [operator, setOperator] = useState<Condition['operator']>(step?.condition?.operator ?? 'equals');
   const [expected, setExpected] = useState(String(step?.condition?.value ?? ''));
   const [event, setEvent] = useState(step?.wait_for?.event ?? '');
-  const [timeout, setTimeoutValue] = useState(String(step?.wait_for?.timeout ?? '1d'));
+  const [timeout, setTimeoutValue] = useState(() => displayDuration(step?.wait_for?.timeout ?? '1d'));
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState(false);
   const selectedTemplate = templates.some((t) => t.key === template);
+  const numeric = operator === 'gt' || operator === 'lt';
 
   function apply() {
     try {
@@ -83,28 +90,30 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
   const label = kind === 'condition' ? 'condition' : kind === 'wait' ? 'event wait' : 'email';
   return (
     <section id={id} aria-labelledby={id + '-heading'} className="mt-2 grid min-w-0 gap-3 border-y bg-muted/40 p-3" onKeyDown={handleKey}>
-      <h3 id={id + '-heading'}>{step ? 'Edit' : 'Add'} {label}</h3>
+      <h3 id={id + '-heading'} className="font-medium">{step ? 'Edit' : 'Add'} {label}</h3>
       {!step && canBranch && (
         <Field>
-          <FieldLabel htmlFor="sequence-kind">Step type</FieldLabel>
+          <FieldLabel htmlFor="sequence-kind" help="Send an email, choose a path based on a field, or wait for an event. Both paths rejoin at the next step.">Step type</FieldLabel>
           <SelectField id="sequence-kind" autoFocus value={kind} onValueChange={next => {
             setKind(next as StepKind);
             setError('');
           }} options={[
-            { value: 'email', label: 'Send email' },
+            { value: 'email', label: 'Send email', disabled: !templates.length },
             { value: 'condition', label: 'If / else' },
             { value: 'wait', label: 'Wait for event' },
           ]} />
         </Field>
       )}
       <Field>
-        <FieldLabel htmlFor="sequence-email-delay">Delay before this step</FieldLabel>
-        <Input id="sequence-email-delay" value={delay} onChange={(e) => setDelay(value(e))} placeholder="1d" />
-        <span className="text-xs text-muted-foreground">Use 0 for immediately, or a delay like 30m, 2h, or 1d.</span>
+        <FieldLabel htmlFor="sequence-email-delay" help={kind === 'wait'
+          ? 'The wait starts after this delay. Events received during the delay do not count.'
+          : 'Time starts at enrollment or when the previous step finishes on this path. Mailroom checks for due steps each minute.'}>Delay before this step</FieldLabel>
+        <Input id="sequence-email-delay" value={delay} onChange={(e) => setDelay(value(e))} placeholder="1d" aria-describedby="sequence-delay-hint" />
+        <span id="sequence-delay-hint" className="text-xs text-muted-foreground">Use 0 for no delay, or enter 30m, 2h, 1d or 1w.</span>
       </Field>
       {kind === 'email' && <>
         <Field>
-          <FieldLabel htmlFor="sequence-email-template">Email template</FieldLabel>
+          <FieldLabel htmlFor="sequence-email-template" help="Sequences use updates templates. Mailroom checks the contact’s preferences and delivery blocks before sending.">Email template</FieldLabel>
           <SelectField id="sequence-email-template" autoFocus={!!step || !canBranch} value={selectedTemplate ? template : ''}
             onValueChange={setTemplate} options={[
               { value: '', label: 'Choose a template…' },
@@ -114,13 +123,13 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
             target="_blank" rel="noopener" href={templatesUrl + '/' + encodeURIComponent(template)}>Open template in a new tab</a>}
         </Field>
         <Field>
-          <FieldLabel htmlFor="sequence-email-variant">Version from a contact attribute (optional)</FieldLabel>
+          <FieldLabel htmlFor="sequence-email-variant" help="Enter an attribute name, such as plan. If its value is pro at send time, Mailroom looks for the pro version first. Leave blank to prefer the default.">Version from attribute (optional)</FieldLabel>
           <Input id="sequence-email-variant" value={variant} onChange={(e) => setVariant(value(e))} placeholder="onboarding_state" />
         </Field>
       </>}
       {kind === 'condition' && <>
         <Field>
-          <FieldLabel htmlFor="rule-source">Compare</FieldLabel>
+          <FieldLabel htmlFor="rule-source" help="Contact attributes reflect the latest data when this step runs. Event properties come from the event that started this run.">Compare</FieldLabel>
           <SelectField id="rule-source" autoFocus={!!step} value={source}
             onValueChange={next => setSource(next as Condition['source'])} options={[
               { value: 'contact', label: 'Current contact attribute' },
@@ -128,38 +137,41 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
             ]} />
         </Field>
         <Field>
-          <FieldLabel htmlFor="rule-field">Field name</FieldLabel>
+          <FieldLabel htmlFor="rule-field" help="Enter the exact field key, such as plan. A dot is part of the key and does not look inside a nested object.">Field name</FieldLabel>
           <Input id="rule-field" placeholder="plan" value={field} onChange={(e) => setField(value(e))} />
         </Field>
         <Field>
-          <FieldLabel htmlFor="rule-test">Comparison</FieldLabel>
+          <FieldLabel htmlFor="rule-test" help="A match takes the Yes path. Missing or null fields match only “is missing”. Text comparisons are case-sensitive.">Comparison</FieldLabel>
           <SelectField id="rule-test" value={operator} onValueChange={next => setOperator(next as Condition['operator'])}
             options={Object.entries(operators).map(([value, label]) => ({ value, label }))} />
         </Field>
         {operator !== 'exists' && operator !== 'not_exists' && (
           <Field>
-            <FieldLabel htmlFor="rule-value">Value</FieldLabel>
-            <Input id="rule-value" placeholder="pro" value={expected} onChange={(e) => setExpected(value(e))} />
+            <FieldLabel htmlFor="rule-value" help={numeric
+              ? 'Enter a number. An equal value follows the No path.'
+              : 'Enter the text exactly as it appears in the data, without quotation marks.'}>Value</FieldLabel>
+            <Input id="rule-value" placeholder={numeric ? '10' : 'pro'} value={expected} onChange={(e) => setExpected(value(e))} />
           </Field>
         )}
       </>}
       {kind === 'wait' && <>
         <Field>
-          <FieldLabel htmlFor="wait-event">Wait for this contact to trigger</FieldLabel>
+          <FieldLabel htmlFor="wait-event" help="The first new matching event from this contact selects Event received. Events that stop the sequence are unavailable.">Wait for event</FieldLabel>
           <SelectField id="wait-event" autoFocus={!!step} value={event} onValueChange={setEvent}
             options={[
               { value: '', label: 'Choose a declared event…' },
-              ...events.map(name => ({ value: name, label: name, disabled: exits.includes(name) })),
+              ...events.map(name => ({ value: name, label: exits.includes(name) ? name + ' (stop event)' : name, disabled: exits.includes(name) })),
             ]} />
         </Field>
         <Field>
-          <FieldLabel htmlFor="wait-timeout">Time limit</FieldLabel>
-          <Input id="wait-timeout" value={timeout} onChange={(e) => setTimeoutValue(value(e))} placeholder="2d" />
-          <span className="text-xs text-muted-foreground">If the event never arrives, follow the timed out path.</span>
+          <FieldLabel htmlFor="wait-timeout" help="The next delay starts when the event arrives or when time runs out. An event at or after the deadline is too late.">Time limit</FieldLabel>
+          <Input id="wait-timeout" value={timeout} onChange={(e) => setTimeoutValue(value(e))} placeholder="2d" aria-describedby="wait-timeout-hint" />
+          <span id="wait-timeout-hint" className="text-xs text-muted-foreground">Allow at least 1m. If the event misses the deadline, the run follows the Timed out path.</span>
         </Field>
       </>}
       {error && <Alert className="text-destructive">{error}</Alert>}
       {confirm && <Alert>Removing this decision also removes both paths and their emails.</Alert>}
+      <p className="text-xs text-muted-foreground">Finish this step, then choose Save sequence to keep your changes.</p>
       <div className="flex flex-wrap justify-end gap-2">
         {step && <Button type="button" variant="destructive" className="mr-auto"
           onClick={() => !confirm && (step.then?.length || step.else?.length) ? setConfirm(true) : onRemove()}>

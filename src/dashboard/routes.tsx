@@ -55,6 +55,7 @@ import { Badge } from './ui/badge';
 import { Button, buttonVariants } from './ui/button';
 import { Card, CardTitle } from './ui/card';
 import { Field, FieldLabel } from './ui/field';
+import { InfoTip } from './ui/info-tip';
 import { FormSelect } from './form-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { Textarea } from './ui/textarea';
@@ -289,20 +290,20 @@ dash.get('/', async (c) => {
         <Card className="section-panel">
           <form method="post" action="/products" className="grid gap-4 @min-[40rem]/detail:grid-cols-2">
             <Field>
-              <FieldLabel htmlFor="project-name">Project name</FieldLabel>
+              <FieldLabel htmlFor="project-name" help="The name shown in the dashboard and in emails that use the product name.">Project name</FieldLabel>
               <Input id="project-name" name="name" placeholder="My app" defaultValue={c.req.query('name') ?? ''} required />
             </Field>
             <Field>
-              <FieldLabel htmlFor="project-slug">Project slug</FieldLabel>
+              <FieldLabel htmlFor="project-slug" help="The project identifier used in dashboard links and integrations. Use lowercase letters, numbers, dots, dashes or underscores.">Project slug</FieldLabel>
               <Input id="project-slug" name="slug" placeholder="my-app" defaultValue={c.req.query('slug') ?? ''} required pattern={'[a-z0-9][a-z0-9._\\-]*'} />
             </Field>
             <Field>
-              <FieldLabel htmlFor="project-domain">Root domain</FieldLabel>
+              <FieldLabel htmlFor="project-domain" help="Enter the domain you control, such as example.com. You’ll verify its sending subdomains in DNS.">Root domain</FieldLabel>
               <Input id="project-domain" name="domain" placeholder="example.com" defaultValue={c.req.query('domain') ?? ''} required data-clean-domain />
               <p className="mt-1.5 text-xs text-muted-foreground">Mailroom creates separate auth and updates sending addresses under this domain.</p>
             </Field>
             <Field>
-              <FieldLabel htmlFor="project-language">Default language</FieldLabel>
+              <FieldLabel htmlFor="project-language" help="Use a language code such as en or pt-BR. Mailroom uses this language when a contact has no matching translation.">Default language</FieldLabel>
               <Input id="project-language" name="default_locale" defaultValue={c.req.query('default_locale') || 'en'} />
             </Field>
             <div className="col-span-full flex items-center justify-end gap-2">
@@ -322,7 +323,7 @@ dash.get('/', async (c) => {
         <PageHeading title="Platform settings">Manage the AWS connection and credentials shared across Mailroom.</PageHeading>
         <div className="settings-panels">
           <Card className="space-y-3">
-            <CardTitle>AWS SES</CardTitle>
+            <CardTitle>AWS SES <InfoTip label="AWS SES" text="Amazon SES delivers outgoing email. The one-time setup connects delivery, bounce and complaint reports to Mailroom." /></CardTitle>
             {aws.ok ? (
               <dl className="grid grid-cols-1 gap-1 text-sm sm:grid-cols-[minmax(6rem,9rem)_minmax(0,1fr)] sm:gap-x-3 sm:gap-y-2 [&_dt]:text-muted-foreground">
                 <dt>Region</dt>
@@ -354,7 +355,7 @@ dash.get('/', async (c) => {
             </form>
           </Card>
           <Card className="space-y-3">
-            <CardTitle>Admin API keys</CardTitle>
+            <CardTitle>Admin API keys <InfoTip label="Admin API keys" text="Admin keys work across projects. Create a project key instead if an integration needs access to only one product." /></CardTitle>
             <p className="text-xs leading-relaxed text-muted-foreground">For agents and scripts managing every product. Product apps should use their own product key.</p>
             {newKey && (
               <Alert role="status" className="space-y-2 border-success/15 bg-success-soft text-success">
@@ -531,7 +532,7 @@ dash.get('/p/:slug', async (c) => {
                   <input type="hidden" name="project_id" value={p.id} />
                   <input type="hidden" name="current_domain" value={p.domain} />
                   <Field>
-                    <FieldLabel htmlFor="project-domain">Root domain</FieldLabel>
+                    <FieldLabel htmlFor="project-domain" help="Enter the domain you control, such as example.com. You’ll verify its sending subdomains in DNS.">Root domain</FieldLabel>
                     <div className="flex flex-wrap items-center gap-2">
                       <Input id="project-domain" name="domain" className="min-w-40 flex-1" defaultValue={p.domain} required data-clean-domain />
                       <Button type="submit" variant="outline">Update domain</Button>
@@ -551,42 +552,42 @@ dash.get('/p/:slug', async (c) => {
               <CardTitle>Sender settings</CardTitle>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field>
-                  <FieldLabel htmlFor="field-name">Product name</FieldLabel>
+                  <FieldLabel htmlFor="field-name" help="Your templates can use this name in the subject and email body.">Product name</FieldLabel>
                   <Input id="field-name" name="name" defaultValue={p.name} />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="field-from_name">From name</FieldLabel>
+                  <FieldLabel htmlFor="field-from_name" help="The name recipients see next to your email address. Individual templates can override it.">From name</FieldLabel>
                   <Input id="field-from_name" name="from_name" defaultValue={p.from_name} />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="field-auth_from_local">Auth sender</FieldLabel>
+                  <FieldLabel htmlFor="field-auth_from_local" help="The part before @ for account messages such as sign-in codes and password resets.">Auth sender</FieldLabel>
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <Input className="min-w-24 flex-1" id="field-auth_from_local" name="auth_from_local" defaultValue={p.auth_from_local} />
                     <span className="min-w-0 max-w-full break-all font-mono text-xs text-muted-foreground">@auth.{p.domain}</span>
                   </div>
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="field-updates_from_local">Updates sender</FieldLabel>
+                  <FieldLabel htmlFor="field-updates_from_local" help="The part before @ for campaigns, newsletters and other updates.">Updates sender</FieldLabel>
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <Input className="min-w-24 flex-1" id="field-updates_from_local" name="updates_from_local" defaultValue={p.updates_from_local} />
                     <span className="min-w-0 max-w-full break-all font-mono text-xs text-muted-foreground">@updates.{p.domain}</span>
                   </div>
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="field-reply_to">Reply-to (optional)</FieldLabel>
+                  <FieldLabel htmlFor="field-reply_to" help="Set the address that should receive replies to outgoing messages.">Reply-to (optional)</FieldLabel>
                   <Input id="field-reply_to" name="reply_to" defaultValue={p.reply_to || ''} placeholder={`support@${p.domain}`} />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="field-default_locale">Default language</FieldLabel>
+                  <FieldLabel htmlFor="field-default_locale" help="The fallback language for templates. Use a code such as en or pt-BR.">Default language</FieldLabel>
                   <Input id="field-default_locale" name="default_locale" defaultValue={p.default_locale} />
                 </Field>
               </div>
               <Field>
-                <FieldLabel htmlFor="field-preferences_url">Preferences URL: the app's page where users manage their emails</FieldLabel>
+                <FieldLabel htmlFor="field-preferences_url" help="Link to the page in your app where contacts can manage email subscriptions.">Preferences URL</FieldLabel>
                 <Input id="field-preferences_url" name="preferences_url" defaultValue={p.preferences_url || ''} placeholder={`https://${p.domain}/settings`} />
               </Field>
               <Field>
-                <FieldLabel htmlFor="field-login_base_url">Login base URL: the app endpoint that {'{{ login_url }}'} links point to</FieldLabel>
+                <FieldLabel htmlFor="field-login_base_url" help="Use the URL in your app that checks signed login links before signing someone in.">Login base URL</FieldLabel>
                 <Input id="field-login_base_url" name="login_base_url" defaultValue={p.login_base_url || ''} placeholder={`https://api.${p.domain}/email/login`} />
               </Field>
               <Button type="submit">Save</Button>
@@ -596,7 +597,7 @@ dash.get('/p/:slug', async (c) => {
           <SenderLogoSettings product={p} logo={senderLogo} records={bimiRecords} dnsStatus={bimiStatus} cloudflare={connection?.status === 'connected'} />
 
           <Card id="login" className="space-y-3">
-            <CardTitle>Sign-in links</CardTitle>
+            <CardTitle>Sign-in links <InfoTip label="Sign-in links" text="Use these to sign recipients into your own app from an email. Changing the signing secret invalidates previous links once the app switches to the new secret." /></CardTitle>
             <p className="text-xs leading-relaxed text-muted-foreground">
               Templates can use <code>{'{{ login_url "/path" }}'}</code> (or <code>days=3</code>) for a link that signs the user in. Mailroom signs it with this secret; the app checks it.
             </p>
@@ -617,7 +618,7 @@ dash.get('/p/:slug', async (c) => {
           </Card>
 
           <Card id="setup-link" className="space-y-3">
-            <CardTitle>Sign-in link</CardTitle>
+            <CardTitle>Sign-in link <InfoTip label="Sign-in link" text="This one-time link grants access to the project dashboard. Share it privately with a trusted teammate." /></CardTitle>
             <p className="text-xs leading-relaxed text-muted-foreground">
               Signs someone in to {p.name}. The link works once, within 15 minutes.
             </p>
@@ -651,6 +652,7 @@ dash.get('/p/:slug', async (c) => {
                 <option value="send">Send only</option>
                 <option value="full">Full project</option>
               </FormSelect>
+              <InfoTip label="Key permissions" text="Test simulates delivery. Read only can inspect data. Send only can deliver real messages. Full project also allows changes to settings and content." />
               <Button type="submit" variant="outline">Create key</Button>
             </form>
             <details id="mcp" className="scroll-mt-20 space-y-3" open={!keys.length}>
@@ -738,7 +740,7 @@ dash.get('/p/:slug', async (c) => {
       </PageHeading>
       <Card className="section-panel space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="mb-0">Domain verification</CardTitle>
+          <CardTitle className="mb-0">Domain verification <InfoTip label="Domain verification" text="Set up the auth and updates subdomains with Amazon SES. A connected Cloudflare zone can publish records for you. Otherwise, copy the records to your DNS provider." /></CardTitle>
           <div className="flex flex-wrap items-center gap-2">
             {provisioned && (
               <form method="post" action={`/p/${p.slug}/refresh`}>
@@ -782,7 +784,8 @@ dash.get('/p/:slug', async (c) => {
                 <div className="my-1.5 text-xs leading-relaxed text-muted-foreground">
                   Sends as <span className="font-mono text-xs">{from.header}</span>
                   <br />
-                  DKIM: {i.dkim_status || '—'} · MAIL FROM ({i.mail_from_domain}): {i.mail_from_status || '—'} · checked {ago(i.last_checked_at)}
+                  DKIM: {i.dkim_status || '—'} · MAIL FROM ({i.mail_from_domain}): {i.mail_from_status || '—'} · checked {ago(i.last_checked_at)}{' '}
+                  <InfoTip label="DKIM and MAIL FROM" text="DKIM lets receiving servers verify that the email was signed for your domain. MAIL FROM is the domain used to handle delivery failures." />
                 </div>
                 {i.last_error && <Alert className="border-destructive/20 bg-destructive/6 text-destructive">{i.last_error}</Alert>}
               </div>
@@ -833,7 +836,7 @@ dash.get('/p/:slug', async (c) => {
 
       <Card className="section-panel">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <CardTitle id="checklist" className="mb-0 scroll-mt-20">Checklist</CardTitle>
+          <CardTitle id="checklist" className="mb-0 scroll-mt-20">Checklist <InfoTip label="Sending checklist" text="Check which parts of the project are ready for delivery. Each unfinished item includes the next step." /></CardTitle>
           {status.ready ? <Badge variant="success">ready</Badge> : <Badge variant="warning">{status.checklist.filter((i) => !i.ok).length} to do</Badge>}
         </div>
         <Table aria-label="Sending checklist">
@@ -1049,25 +1052,25 @@ dash.get('/p/:slug/templates', async (c) => {
     sidebarLabel: 'New template',
     sidebar: (
       <DetailBlock title="New template" id="new-template" icon={Mail}>
-        <form method="post" action={`/p/${p.slug}/templates`} className="space-y-4">
+        <form method="post" action={`/p/${p.slug}/templates`} data-new-template className="space-y-4">
           <Field>
-            <FieldLabel htmlFor="field-key">Key</FieldLabel>
-            <Input id="field-key" name="key" placeholder="welcome" required pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]*" />
+            <FieldLabel htmlFor="field-key" help="Your app and sequences use this identifier to find the template. Use a short key like welcome or weekly-news.">Key</FieldLabel>
+            <Input id="field-key" name="key" placeholder="welcome" required maxLength={100} pattern={'[a-zA-Z0-9][a-zA-Z0-9._\\-]*'} />
           </Field>
           <Field>
-            <FieldLabel htmlFor="field-name">Name</FieldLabel>
+            <FieldLabel htmlFor="field-name" help="Give the template a recognizable name for the team. Recipients see the subject line instead.">Name</FieldLabel>
             <Input id="field-name" name="name" placeholder="Welcome email" />
           </Field>
           <Field>
-            <FieldLabel htmlFor="field-stream">Stream</FieldLabel>
+            <FieldLabel htmlFor="field-stream" help="Choose updates for marketing and newsletters that people can unsubscribe from. Reserve auth for essential account messages such as sign-in codes.">Stream</FieldLabel>
             <FormSelect id="field-stream" name="stream">
               <option value="updates">updates (can be unsubscribed)</option>
               <option value="auth">auth (OTP, magic links, resets)</option>
             </FormSelect>
           </Field>
           <Field>
-            <FieldLabel htmlFor="field-topic">Topic (updates only)</FieldLabel>
-            <Input id="field-topic" name="topic" list="topics" placeholder="onboarding" />
+            <FieldLabel htmlFor="field-topic" help="Choose an existing key or enter a new one to create a topic. Leave blank for general updates. Auth messages ignore topics.">Topic</FieldLabel>
+            <Input id="field-topic" name="topic" list="topics" placeholder="All updates" />
             <datalist id="topics">
               {topics.map((t) => (
                 <option key={t.key} value={t.key} />
@@ -1145,7 +1148,15 @@ dash.get('/p/:slug/templates/:key', async (c) => {
   const wantNew = c.req.query('new') === '1';
   const locale = c.req.query('locale');
   const variant = c.req.query('variant') || 'default';
-  const current = wantNew ? null : variants.find((v) => v.locale === locale && v.variant === variant) || variants[0] || null;
+  const current = wantNew ? null : variants.find((v) => v.locale === locale && v.variant === variant)
+    ?? variants.find((v) => v.locale === p.default_locale && v.variant === 'default') ?? variants[0] ?? null;
+  const copy = wantNew ? variants.find((v) => v.id === c.req.query('copy')) : undefined;
+  const contents = copy ?? current;
+  const suggested = copy ? 'alternative' : 'default';
+  let nextName = suggested;
+  for (let i = 2; copy && variants.some((v) => v.locale === copy.locale && v.variant === nextName); i++) {
+    nextName = suggested + '-' + i;
+  }
   const usedIn = (
     await c.env.DB.prepare(
       'SELECT s.key, s.name FROM sequence_steps st JOIN sequences s ON s.id = st.sequence_id WHERE s.product_id = ? AND st.template_key = ? GROUP BY s.id',
@@ -1180,7 +1191,7 @@ dash.get('/p/:slug/templates/:key', async (c) => {
     sidebarLabel: 'Template preview and related information',
     sidebar: (
       <>
-        <DetailBlock title="Live preview" id="template-preview" icon={Eye}>
+        <DetailBlock title="Live preview" id="template-preview" icon={Eye} help="Check the subject, HTML and plain text with your sample values. Previewing never sends email.">
           <div className="flex flex-wrap items-center gap-2 justify-between">
             <div role="group" aria-label="Preview format" className="flex gap-1 rounded-lg bg-muted p-1">
               <Button type="button" variant="ghost" size="sm" className="aria-pressed:bg-background aria-pressed:border-border" data-view="html" aria-pressed="true">HTML</Button>
@@ -1192,7 +1203,7 @@ dash.get('/p/:slug/templates/:key', async (c) => {
           <iframe id="pv-html" title="Email preview" className="preview-frame" sandbox="" />
           <pre id="pv-text" className="preview-text" style={{ display: 'none' }} />
         </DetailBlock>
-        <DetailBlock title="Sample data" icon={Braces}>
+        <DetailBlock title="Sample data" icon={Braces} help="Use fictional example values for the preview and test email. Sample data is saved with the template and shared across variants.">
           <p className="text-xs leading-relaxed text-muted-foreground mb-2">
             Variables found: {vars.length ? vars.map((v) => <code key={v} className="mr-1">{v}</code>) : 'none'}. Always available:{' '}
             <code>user.*</code> <code>product.name</code> <code>email</code> <code>unsubscribe_url</code>.
@@ -1200,8 +1211,10 @@ dash.get('/p/:slug/templates/:key', async (c) => {
           <Textarea aria-label="Sample data JSON" form="editor" name="sample_data" rows={6} spellCheck={false} defaultValue={JSON.stringify(parseJson(t.sample_data, {}), null, 2)} />
           <div className="flex flex-wrap items-center gap-2">
             <Input aria-label="Test recipient" form="editor" name="test_to" type="email" placeholder="Send a test to…" className="flex-1" />
-            <Button type="submit" variant="outline" form="editor" formAction={`${tbase}/test`} formNoValidate>Send test</Button>
+            <Button type="submit" variant="outline" form="editor" formAction={`${tbase}/test`} formNoValidate data-test-send disabled={!current}>Send test</Button>
+            <InfoTip label="Send test" text="This sends a real email to the address you enter, using the saved version and sample values. Use the live preview to check changes without delivering email." />
           </div>
+          <p data-test-hint className="text-xs text-muted-foreground">{current ? 'Sends the saved version to this address.' : 'Save this variant before sending a test.'}</p>
         </DetailBlock>
         {usedIn.length > 0 && (
           <DetailBlock title="Used in sequences" icon={Workflow}>
@@ -1213,8 +1226,9 @@ dash.get('/p/:slug/templates/:key', async (c) => {
       </>
     ),
     children: (
-      <form method="post" action={tbase} id="editor" data-preview={`${tbase}/preview`} className="detail-stack">
-        <DetailBlock title="Variants">
+      <form method="post" action={tbase} id="editor" data-preview={`${tbase}/preview`} className="detail-stack"
+        data-variants={JSON.stringify(variants.map((v) => [v.locale, v.variant]))}>
+        <DetailBlock title="Variants" help="Add a translation or compare two messages. Duplicate a saved version to start an A/B test with the same content.">
           <nav aria-label="Template variants" className="flex flex-wrap gap-1 rounded-lg bg-muted p-1">
             {variants.map((v) => (
               <a key={v.id} href={`${tbase}?locale=${encodeURIComponent(v.locale)}&variant=${encodeURIComponent(v.variant)}`} className={buttonVariants({ variant: v.id === current?.id ? 'outline' : 'ghost', size: 'sm' })} aria-current={v.id === current?.id ? 'page' : undefined}>
@@ -1222,15 +1236,18 @@ dash.get('/p/:slug/templates/:key', async (c) => {
               </a>
             ))}
             <a href={`${tbase}?new=1`} className={buttonVariants({ variant: wantNew ? 'outline' : 'ghost', size: 'sm' })} aria-current={wantNew ? 'page' : undefined}>Add variant</a>
+            {current && <a href={`${tbase}?new=1&copy=${encodeURIComponent(current.id)}`} className={buttonVariants({ variant: 'ghost', size: 'sm' })}>Duplicate variant</a>}
           </nav>
+          {copy && <p className="text-xs text-muted-foreground">Copy of {copy.locale} · {copy.variant}. Edit the subject or message and save it under a new name.</p>}
           <div className="detail-form-grid">
             <Field>
-              <FieldLabel htmlFor="field-locale">Language</FieldLabel>
-              <Input id="field-locale" name="locale" defaultValue={current?.locale || ''} placeholder="e.g. es, pt-BR" required />
+              <FieldLabel htmlFor="field-locale" help="Use a language code such as en or pt-BR. Keep the same variant name across translations.">Language</FieldLabel>
+              <Input id="field-locale" name="locale" defaultValue={contents?.locale || ''} placeholder="e.g. es, pt-BR" required />
             </Field>
             <Field>
-              <FieldLabel htmlFor="field-variant">Variant</FieldLabel>
-              <Input id="field-variant" name="variant" defaultValue={current?.variant || 'default'} />
+              <FieldLabel htmlFor="field-variant" help="Use default for the main version. Give an alternative a different name, such as short, to compare it in a campaign.">Variant</FieldLabel>
+              <Input id="field-variant" name="variant" defaultValue={current?.variant || nextName} maxLength={100} aria-describedby="variant-error" />
+              <span id="variant-error" role="alert" className="text-xs text-destructive empty:hidden" />
             </Field>
           </div>
           <input type="hidden" name="orig_locale" defaultValue={current?.locale || ''} />
@@ -1238,46 +1255,46 @@ dash.get('/p/:slug/templates/:key', async (c) => {
         </DetailBlock>
         <DetailBlock title="Email content">
           <Field>
-            <FieldLabel htmlFor="field-subject">Subject</FieldLabel>
-            <Input id="field-subject" name="subject" defaultValue={current?.subject || ''} required />
+            <FieldLabel htmlFor="field-subject" help="This is the subject recipients see. Try a variable like {{ user.first_name }} and check it in the live preview.">Subject</FieldLabel>
+            <Input id="field-subject" name="subject" defaultValue={contents?.subject || ''} required />
           </Field>
           <div data-email-builder />
           <Field>
-            <FieldLabel htmlFor="field-html">HTML</FieldLabel>
-            <Textarea id="field-html" name="html" rows={12} spellCheck={false} defaultValue={current?.html || ''} />
+            <FieldLabel htmlFor="field-html" help="Edit the email source here. The preview renders your changes with sample data before you save.">HTML</FieldLabel>
+            <Textarea id="field-html" name="html" rows={12} spellCheck={false} defaultValue={contents?.html || ''} />
           </Field>
           <Field>
-            <FieldLabel htmlFor="field-text">Plain text (optional: generated from HTML when empty)</FieldLabel>
-            <Textarea id="field-text" name="text" rows={6} spellCheck={false} defaultValue={current?.text || ''} />
+            <FieldLabel htmlFor="field-text" help="Leave this blank to generate text from HTML, or write your own version for readers who prefer plain text.">Plain text (optional)</FieldLabel>
+            <Textarea id="field-text" name="text" rows={6} spellCheck={false} defaultValue={contents?.text || ''} />
           </Field>
         </DetailBlock>
-        <DetailBlock title="Template settings">
+        <DetailBlock title="Template settings" help="Changes to the sender, name or topic apply to all languages and variants of this template.">
           <div className="detail-form-grid">
             <Field>
-              <FieldLabel htmlFor="field-name">Name</FieldLabel>
+              <FieldLabel htmlFor="field-name" help="This name identifies the template across every language and variant.">Name</FieldLabel>
               <Input id="field-name" name="name" defaultValue={t.name} />
             </Field>
             <Field>
-              <FieldLabel htmlFor="field-from_name">From name (empty = product's "{p.from_name}")</FieldLabel>
-              <Input id="field-from_name" name="from_name" defaultValue={t.from_name || ''} />
+              <FieldLabel htmlFor="field-from_name" help="Override the sender name for every variant of this template. Leave blank to use the project default.">From name</FieldLabel>
+              <Input id="field-from_name" name="from_name" placeholder={p.from_name} defaultValue={t.from_name || ''} />
             </Field>
             <Field>
-              <FieldLabel htmlFor="field-from_local">From address (before @{t.stream}.{p.domain})</FieldLabel>
+              <FieldLabel htmlFor="field-from_local" help="Enter just the part before @ to override the project’s sender for this template.">From address</FieldLabel>
               <Input id="field-from_local" name="from_local" defaultValue={t.from_local || ''} placeholder={t.stream === 'auth' ? p.auth_from_local : p.updates_from_local} />
             </Field>
             <Field>
-              <FieldLabel htmlFor="field-reply_to">Reply-to (empty = product's)</FieldLabel>
+              <FieldLabel htmlFor="field-reply_to" help="Set where replies to this template go. Leave blank to use the project’s reply address.">Reply-to (optional)</FieldLabel>
               <Input id="field-reply_to" name="reply_to" defaultValue={t.reply_to || ''} placeholder={p.reply_to || ''} />
             </Field>
-            <Field>
-              <FieldLabel htmlFor="field-topic">Topic {t.stream === 'auth' && '(n/a for auth)'}</FieldLabel>
-              <Input id="field-topic" name="topic" defaultValue={t.topic || ''} list="topics" disabled={t.stream === 'auth'} />
+            {t.stream === 'updates' && <Field>
+              <FieldLabel htmlFor="field-topic" help="This preference applies to all variants. Use an existing topic key or enter a new one. An empty field means general updates.">Topic</FieldLabel>
+              <Input id="field-topic" name="topic" defaultValue={t.topic || ''} list="topics" placeholder="All updates" />
               <datalist id="topics">
                 {topics.map((x) => (
                   <option key={x.key} value={x.key} />
                 ))}
               </datalist>
-            </Field>
+            </Field>}
           </div>
           {current && variants.length > 1 && (
             <Button type="submit" variant="destructive" formAction={`${tbase}/delete-variant`} formNoValidate data-confirm="Delete this variant?">Delete variant</Button>
@@ -1292,10 +1309,15 @@ dash.post('/p/:slug/templates/:key', async (c) => {
   const p = await requireProduct(c.env, c.req.param('slug'));
   const t = await requireTemplate(c.env, p.id, c.req.param('key'));
   const f = await form(c);
-  const locale = str(f.locale).trim();
+  const locale = (str(f.locale).trim() || p.default_locale).replace('_', '-');
   const variant = str(f.variant).trim() || 'default';
   const back = `/p/${p.slug}/templates/${t.key}?locale=${encodeURIComponent(locale)}&variant=${encodeURIComponent(variant)}`;
   return act(c, back, async () => {
+    const ol = str(f.orig_locale), ov = str(f.orig_variant) || 'default';
+    const renamed = ol !== locale || ov !== variant;
+    if (renamed && (await listVariants(c.env, t.id)).some((v) => v.locale === locale && v.variant === variant)) {
+      throw new HttpError(409, 'That variant already exists in this language. Choose a different name.');
+    }
     let sample: Record<string, unknown> | undefined;
     try {
       sample = str(f.sample_data).trim() ? JSON.parse(str(f.sample_data)) : {};
@@ -1313,8 +1335,7 @@ dash.post('/p/:slug/templates/:key', async (c) => {
       replace_variants: false,
     });
     // Renamed locale/variant: remove the old row so it doesn't linger as a duplicate.
-    const ol = str(f.orig_locale), ov = str(f.orig_variant);
-    if (ol && (ol !== locale || ov !== variant)) await deleteVariant(c.env, t.id, ol, ov || 'default');
+    if (ol && renamed) await deleteVariant(c.env, t.id, ol, ov);
   });
 });
 
@@ -1391,16 +1412,17 @@ dash.get('/p/:slug/sequences', async (c) => {
     sidebar: (
       <DetailBlock title="New sequence" id="new-sequence" icon={Workflow}>
         <form method="post" action={`/p/${p.slug}/sequences`} className="space-y-4">
+          <p className="text-sm text-muted-foreground">New sequences start paused. Add your steps and save before activating.</p>
           <Field>
-            <FieldLabel htmlFor="field-key">Key</FieldLabel>
-            <Input id="field-key" name="key" placeholder="onboarding" required pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]*" />
+            <FieldLabel htmlFor="field-key" help="A unique identifier for this sequence in the API. Start with a letter or number. You can also use dots, dashes and underscores.">Key</FieldLabel>
+            <Input id="field-key" name="key" placeholder="onboarding" required maxLength={100} pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]*" />
           </Field>
           <Field>
-            <FieldLabel htmlFor="field-name">Name</FieldLabel>
+            <FieldLabel htmlFor="field-name" help="The name your team sees in the dashboard. Leave it blank to use the key.">Name (optional)</FieldLabel>
             <Input id="field-name" name="name" placeholder="Onboarding" />
           </Field>
           <Field>
-            <FieldLabel htmlFor="field-trigger_event">Starts on event</FieldLabel>
+            <FieldLabel htmlFor="field-trigger_event" help="Choose the event your app reports when a contact should enter. Only events received while the sequence is active can start a run.">Starts on event</FieldLabel>
             <FormSelect id="field-trigger_event" name="trigger_event" required>
               <option value="">Choose a declared event…</option>
               {events.map((e) => (
@@ -1413,7 +1435,7 @@ dash.get('/p/:slug/sequences', async (c) => {
               </div>
             )}
           </Field>
-          <Button type="submit" disabled={events.length === 0}>Create</Button>
+          <Button type="submit" disabled={events.length === 0}>Create sequence</Button>
         </form>
       </DetailBlock>
     ),
@@ -1427,10 +1449,10 @@ dash.get('/p/:slug/sequences', async (c) => {
               <TableRow>
                 <TableHead>Sequence</TableHead>
                 <TableHead>Starts on</TableHead>
-                <TableHead>Emails</TableHead>
-                <TableHead>In progress</TableHead>
-                <TableHead>Goal</TableHead>
-                <TableHead>Status</TableHead>
+                <TableHead>Emails <InfoTip label="Emails" text="Total email steps across all paths. A contact receives only the emails on their path." /></TableHead>
+                <TableHead>In progress <InfoTip label="In progress" text="Runs that have not completed or exited. This includes runs on hold while the sequence is paused." /></TableHead>
+                <TableHead>Goal <InfoTip label="Goal" text="The event that counts as a conversion within 30 days of starting a run." /></TableHead>
+                <TableHead>Status <InfoTip label="Status" text="Active sequences can enroll contacts and send email. Paused sequences keep existing progress." /></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1442,13 +1464,13 @@ dash.get('/p/:slug/sequences', async (c) => {
                     </a>
                     <div className="font-mono text-xs leading-relaxed text-muted-foreground">{s.key}</div>
                   </TableCell>
-                  <TableCell data-label="Starts on" className="font-mono text-xs leading-relaxed">
+                  <TableCell data-label="Starts on" className="font-mono text-xs leading-relaxed wrap-anywhere">
                     {s.trigger_event}
-                    <div className="text-muted-foreground">{s.entry === 'every_time' ? 'every time' : 'once per user'}</div>
+                    <div className="text-muted-foreground">{s.entry === 'every_time' ? 'every time' : s.allow_reenroll ? 'one run at a time' : 'once per contact'}</div>
                   </TableCell>
                   <TableCell data-label="Emails">{s.step_count}</TableCell>
                   <TableCell data-label="In progress">{s.active_count}</TableCell>
-                  <TableCell data-label="Goal" className="font-mono text-xs">{s.goal_event || '—'}</TableCell>
+                  <TableCell data-label="Goal" className="font-mono text-xs wrap-anywhere">{s.goal_event || '—'}</TableCell>
                   <TableCell data-label="Status">
                     <StatusPill status={s.status} />
                   </TableCell>
@@ -1495,9 +1517,13 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
   );
   const recent = (
     await c.env.DB.prepare(
-      `SELECT e.*, ct.email FROM enrollments e JOIN contacts ct ON ct.id = e.contact_id WHERE e.sequence_id = ? ORDER BY e.updated_at DESC LIMIT 25`,
+      `SELECT e.id, e.status, e.exit_reason, e.enrolled_at, e.next_run_at, e.waiting_event, ct.email,
+        (SELECT count(*) FROM messages m WHERE m.product_id = ct.product_id AND m.contact_id = ct.id
+          AND m.enrollment_id = e.id AND m.status IN ('sent','delivered')) AS sent_count
+       FROM enrollments e JOIN contacts ct ON ct.id = e.contact_id AND ct.product_id = ?
+       WHERE e.sequence_id = ? ORDER BY e.updated_at DESC LIMIT 25`,
     )
-      .bind(s.id)
+      .bind(p.id, s.id)
       .all<EnrollmentRow>()
   ).results;
   const base = `/p/${p.slug}/sequences/${s.key}`;
@@ -1524,7 +1550,7 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
       <>
         <code>{s.key}</code>
         <StatusPill status={s.status} />
-        <span>{s.entry === 'every_time' ? 'Runs every time' : 'Runs once per user'}</span>
+        <span>{s.entry === 'every_time' ? 'Runs every time' : s.allow_reenroll ? 'One run at a time' : 'Runs once per contact'}</span>
       </>
     ),
     updated: <time dateTime={new Date(s.updated_at).toISOString()}>Updated {ago(s.updated_at)}</time>,
@@ -1536,6 +1562,7 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
           <Button type="submit" variant="outline" size="sm" disabled={s.status === 'paused' && !steps.some((step) => step.template_key)}>{s.status === 'active' ? 'Pause' : 'Activate'}</Button>
         </form>
         <Button type="submit" size="sm" form="seq-form">Save sequence</Button>
+        <InfoTip label="Saving and activation" text="Save before activating. Pausing stops new runs and sends. Wait deadlines keep running and stop events still apply." />
       </>
     ),
     sidebarLabel: 'Sequence settings and enrollment',
@@ -1544,25 +1571,25 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
         <DetailBlock title="Sequence settings" id="sequence-settings" icon={SlidersHorizontal}>
           <div className="grid gap-3">
             <Field>
-              <FieldLabel htmlFor="sequence-name">Name</FieldLabel>
+              <FieldLabel htmlFor="sequence-name" help="Rename the sequence in the dashboard. Its identifier and existing runs stay the same.">Name</FieldLabel>
               <Input id="sequence-name" form="seq-form" name="name" defaultValue={s.name} />
             </Field>
             <Field>
-              <FieldLabel htmlFor="sequence-trigger">Starts on event</FieldLabel>
+              <FieldLabel htmlFor="sequence-trigger" help="This event starts a new run for eligible contacts. Changing it only affects future enrollments.">Starts on event</FieldLabel>
               <FormSelect id="sequence-trigger" form="seq-form" name="trigger_event" required defaultValue={s.trigger_event}>
                 {!events.some((event) => event.name === s.trigger_event) && <option value={s.trigger_event}>{s.trigger_event}</option>}
                 {events.map((event) => <option key={event.name} value={event.name}>{event.name}</option>)}
               </FormSelect>
             </Field>
             <Field>
-              <FieldLabel htmlFor="sequence-exits">Stops on events</FieldLabel>
+              <FieldLabel htmlFor="sequence-exits" help="Any listed event ends this contact’s current runs, even while paused. A stop event cannot also be a wait step.">Stops on events</FieldLabel>
               <Input id="sequence-exits" form="seq-form" name="exit_events" defaultValue={flow.exitEvents.join(', ')}
                 placeholder="user.upgraded" list="sequence-events" aria-describedby="sequence-exits-hint" />
               <span id="sequence-exits-hint" className="text-xs text-muted-foreground">Separate declared events with commas.</span>
               <datalist id="sequence-events">{events.map((event) => <option key={event.name} value={event.name} />)}</datalist>
             </Field>
             <Field>
-              <FieldLabel htmlFor="sequence-goal">Conversion goal</FieldLabel>
+              <FieldLabel htmlFor="sequence-goal" help="Each run keeps the goal it started with. The same event can count for several qualifying runs, even after the last email.">Conversion goal</FieldLabel>
               <FormSelect id="sequence-goal" form="seq-form" name="goal_event" defaultValue={s.goal_event ?? ''}>
                 <option value="">No goal</option>
                 {events.map((event) => <option key={event.name} value={event.name}>{event.name}</option>)}
@@ -1570,27 +1597,27 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
               <span className="text-xs text-muted-foreground">Track one conversion per new enrollment within 30 days. Add the event to stop events to end the sequence too.</span>
             </Field>
             <Field>
-              <FieldLabel htmlFor="sequence-entry">Runs</FieldLabel>
+              <FieldLabel htmlFor="sequence-entry" help="Once keeps one run per contact unless you allow a restart. Every time starts a separate run for each event, so emails can overlap.">Runs</FieldLabel>
               <FormSelect id="sequence-entry" form="seq-form" name="entry" defaultValue={s.entry}>
-                <option value="once">Once per user</option>
+                <option value="once">Once per contact</option>
                 <option value="every_time">Every time the event happens</option>
               </FormSelect>
             </Field>
             <Field>
-              <FieldLabel htmlFor="sequence-after">After finishing</FieldLabel>
+              <FieldLabel htmlFor="sequence-after" help="Continuing can send newly added emails to contacts who already finished. Restart applies only to Once per contact.">After finishing</FieldLabel>
               <FormSelect id="sequence-after" form="seq-form" name="after" defaultValue={s.resume_completed ? 'resume' : s.allow_reenroll ? 'reenroll' : 'none'}>
-                <option value="none">Done for good</option>
-                <option value="resume">Get emails added later</option>
-                <option value="reenroll">Can start over on the next event</option>
+                <option value="none">Keep completed runs closed</option>
+                <option value="resume">Continue with steps added later</option>
+                <option value="reenroll">Restart on the next trigger</option>
               </FormSelect>
             </Field>
           </div>
         </DetailBlock>
         <DetailBlock title="Enrollment" icon={Users}>
           <dl className="divide-y text-sm">
-            <div className="flex flex-wrap items-center gap-2 justify-between py-1.5"><dt>In progress</dt><dd className="font-semibold tabular-nums">{stats.active}</dd></div>
-            <div className="flex flex-wrap items-center gap-2 justify-between py-1.5"><dt>Completed</dt><dd className="font-semibold tabular-nums">{stats.completed}</dd></div>
-            <div className="flex flex-wrap items-center gap-2 justify-between pt-1.5"><dt>Exited</dt><dd className="font-semibold tabular-nums">{stats.exited}</dd></div>
+            <div className="flex flex-wrap items-center gap-2 justify-between py-1.5"><dt>In progress <InfoTip label="In progress" text="Runs still waiting for a step, including those on hold during a pause." /></dt><dd className="font-semibold tabular-nums">{stats.active}</dd></div>
+            <div className="flex flex-wrap items-center gap-2 justify-between py-1.5"><dt>Completed <InfoTip label="Completed" text="Runs that reached the end of their path. A completed run can still reach its conversion goal." /></dt><dd className="font-semibold tabular-nums">{stats.completed}</dd></div>
+            <div className="flex flex-wrap items-center gap-2 justify-between pt-1.5"><dt>Exited <InfoTip label="Exited" text="Runs that ended early. Check recent enrollments for reasons such as a stop event or failed delivery." /></dt><dd className="font-semibold tabular-nums">{stats.exited}</dd></div>
           </dl>
         </DetailBlock>
         {goal && <DetailBlock title="Goal conversions" icon={Workflow}>
@@ -1607,8 +1634,10 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
           <SequenceFlow {...flow} />
         </section>
         <section className="detail-section bg-muted/55" aria-labelledby="recent-enrollments-title">
-          <CardTitle id="recent-enrollments-title" icon={History}>Recent enrollments</CardTitle>
-          <EnrollmentsTable rows={recent} trigger={s.trigger_event} />
+          <CardTitle id="recent-enrollments-title" icon={History}>Recent enrollments
+            <InfoTip label="Recent enrollments" text="The 25 most recently updated runs. Email totals include messages currently marked sent or delivered. The next step may be an email, a decision or a wait deadline." />
+          </CardTitle>
+          <EnrollmentsTable rows={recent} trigger={s.trigger_event} paused={s.status === 'paused'} />
         </section>
       </>
     ),
@@ -1671,11 +1700,11 @@ dash.get('/p/:slug/events', async (c) => {
       <DetailBlock title="Declare event" id="declare-event" icon={Zap}>
         <form method="post" action={projectPath(p.slug, 'events')} className="space-y-3">
           <Field>
-            <FieldLabel htmlFor="field-name">Name</FieldLabel>
+            <FieldLabel htmlFor="field-name" help="Use the exact event name your app sends. Declaring it here makes it available for segments, sequences and campaign goals. It won’t trigger anything by itself.">Name</FieldLabel>
             <Input id="field-name" name="name" placeholder="user.signed_up" required pattern={'[a-zA-Z0-9][a-zA-Z0-9._\\-]*'} />
           </Field>
           <Field>
-            <FieldLabel htmlFor="field-description">When the app sends it</FieldLabel>
+            <FieldLabel htmlFor="field-description" help="Describe the moment your app reports the event so teammates know when to use it.">When the app sends it</FieldLabel>
             <Input id="field-description" name="description" placeholder="After the user confirms their email" />
           </Field>
           <Button type="submit">Declare</Button>
@@ -1725,20 +1754,20 @@ dash.get('/p/:slug/topics', async (c) => {
             <><input type="hidden" name="key" value={topic.key} /><code>{topic.key}</code></>
           ) : (
             <Field>
-              <FieldLabel htmlFor="field-key">Key</FieldLabel>
+              <FieldLabel htmlFor="field-key" help="Use this stable identifier on templates and in your app to group subscriptions, for example product-news.">Key</FieldLabel>
               <Input id="field-key" name="key" placeholder="product-news" required />
             </Field>
           )}
           <Field>
-            <FieldLabel htmlFor="field-name">Name</FieldLabel>
+            <FieldLabel htmlFor="field-name" help="Use a name people will recognize on their email preferences page.">Name</FieldLabel>
             <Input id="field-name" name="name" defaultValue={topic?.name} placeholder="Product news" />
           </Field>
           <Field>
-            <FieldLabel htmlFor="field-description">Description</FieldLabel>
+            <FieldLabel htmlFor="field-description" help="Tell people what to expect, such as a monthly roundup of new features.">Description</FieldLabel>
             <Input id="field-description" name="description" defaultValue={topic?.description ?? ''} />
           </Field>
           <Field>
-            <FieldLabel htmlFor="field-default">Default subscription</FieldLabel>
+            <FieldLabel htmlFor="field-default" help="Applies when a contact has no saved choice. Off requires an opt-in. Changing the default keeps individual preferences and global opt-outs intact.">Default subscription</FieldLabel>
             <FormSelect id="field-default" name="default_subscribed" defaultValue={topic?.default_subscribed === 0 ? '0' : '1'}>
               <option value="1">On by default</option>
               <option value="0">Off by default</option>
@@ -1786,7 +1815,7 @@ dash.get('/p/:slug/contacts', async (c) => {
       <DetailBlock title="Search contacts" id="search-contacts" icon={Search}>
         <form method="get" action={projectPath(p.slug, 'contacts')} className="space-y-3">
           <Field>
-            <FieldLabel htmlFor="contact-query">Email or user ID</FieldLabel>
+            <FieldLabel htmlFor="contact-query" help="Find a contact by email or the identifier your app supplies to see their activity and subscription preferences.">Email or user ID</FieldLabel>
             <Input id="contact-query" name="q" type="search" defaultValue={q} />
           </Field>
           <div className="flex flex-wrap items-center gap-2">
@@ -1868,7 +1897,7 @@ dash.get('/p/:slug/messages', async (c) => {
           <Button type="submit" variant="outline">Filter</Button>
         </form>
       )}>
-        Last 200 emails{to && ` to ${to}`}.
+        Last 200 emails{to && ` to ${to}`}. <InfoTip label="Delivery status" text="Sent means the provider accepted the message. Delivered means the recipient’s mail server accepted it. Suppressed messages were blocked before delivery." />
       </PageHeading>
       <Card className="table-panel">
         <Table className="delivery-table">
@@ -1949,7 +1978,8 @@ function InboxSetup({ p, domain, connected, review, local }: {
 }) {
   const action = `${projectPath(p.slug, 'inbox')}/${domain ? 'refresh' : 'enable'}`;
   return (
-    <DetailBlock title={domain ? 'Receiving' : 'Receive email'} id="inbox-setup" icon={InboxIcon}>
+    <DetailBlock title={domain ? 'Receiving' : 'Receive email'} id="inbox-setup" icon={InboxIcon}
+      help="Cloudflare Email Routing directs incoming mail for this domain to Mailroom. Review existing mail routes before switching providers. Outgoing mail uses separate settings.">
       {!domain ? (
         <>
           <p className="text-xs leading-relaxed">
@@ -1990,14 +2020,14 @@ function InboxSetup({ p, domain, connected, review, local }: {
         {!domain && (
           <>
             <Field>
-              <FieldLabel htmlFor="first-mailbox">First address</FieldLabel>
+              <FieldLabel htmlFor="first-mailbox" help="Choose the part before @ for your first inbox, such as support.">First address</FieldLabel>
               <div className="flex items-center gap-2">
                 <Input id="first-mailbox" name="local_part" defaultValue="hello" required />
                 <span className="text-xs leading-relaxed text-muted-foreground whitespace-nowrap">@{p.domain}</span>
               </div>
             </Field>
             <Field>
-              <FieldLabel htmlFor="first-mailbox-name">Name (optional)</FieldLabel>
+              <FieldLabel htmlFor="first-mailbox-name" help="Give this address a recognizable name, such as Customer support.">Name (optional)</FieldLabel>
               <Input id="first-mailbox-name" name="display_name" placeholder={`${p.name} team`} />
             </Field>
           </>
@@ -2015,7 +2045,7 @@ function MailboxesBlock({ p, mailboxes, counts }: {
 }) {
   const base = `${projectPath(p.slug, 'inbox')}/mailboxes`;
   return (
-    <DetailBlock title="Addresses" id="mailboxes" icon={AtSign}>
+    <DetailBlock title="Addresses" id="mailboxes" icon={AtSign} help="Add an address for each mailbox you want to receive mail at. Use the address filter in the inbox to see one mailbox at a time.">
       {mailboxes.length ? (
         <ul className="divide-y rounded-md border">
           {mailboxes.map((m) => {
@@ -2036,14 +2066,14 @@ function MailboxesBlock({ p, mailboxes, counts }: {
       ) : <p className="text-xs leading-relaxed text-muted-foreground">No addresses yet, so all mail to @{p.domain} bounces.</p>}
       <form method="post" action={base} className="space-y-3">
         <Field>
-          <FieldLabel htmlFor="new-mailbox">New address</FieldLabel>
+          <FieldLabel htmlFor="new-mailbox" help="Choose the part before @ for the new inbox, such as billing.">New address</FieldLabel>
           <div className="flex items-center gap-2">
             <Input id="new-mailbox" name="local_part" placeholder="support" required />
             <span className="text-xs leading-relaxed text-muted-foreground whitespace-nowrap">@{p.domain}</span>
           </div>
         </Field>
         <Field>
-          <FieldLabel htmlFor="new-mailbox-name">Name (optional)</FieldLabel>
+          <FieldLabel htmlFor="new-mailbox-name" help="Give this address a recognizable name, such as Accounts.">Name (optional)</FieldLabel>
           <Input id="new-mailbox-name" name="display_name" placeholder="Support" />
         </Field>
         <Button type="submit" size="sm">Add address</Button>

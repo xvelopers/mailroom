@@ -157,6 +157,8 @@ Use `GET /v1/contacts/:id/timeline` with an external user ID or email to fetch t
 `PUT /v1/contacts/:userId { email, locale, attributes }` · `GET|DELETE /v1/contacts/:userIdOrEmail` ·
 `PATCH /v1/contacts/:id/preferences { "topics": { "product-news": false }, "unsubscribed_all": false }`
 
+Send JSON booleans for each topic and for `unsubscribed_all`. Strings such as `"false"` and numbers such as `0` return HTTP 422 before any preference changes. Omitted preferences keep their existing values.
+
 ## Topics
 
 `GET /v1/topics` · `PUT /v1/topics/:key { name, description, default_subscribed }`

@@ -133,10 +133,19 @@ interface Recipient {
   reason: string | null;
 }
 
-export async function campaignRecipients(env: Env, c: Campaign, page: number) {
+export async function campaignExclusions(env: Env, c: Campaign) {
+  return (await env.DB.prepare(`SELECT reason, COUNT(*) AS count FROM campaign_recipients
+    WHERE campaign_id=? AND status='excluded' GROUP BY reason ORDER BY count DESC, reason`)
+    .bind(c.id).all<{ reason: string; count: number }>()).results;
+}
+
+export async function campaignRecipients(env: Env, c: Campaign, page: number, view = 'all') {
+  const filter = view === 'excluded' ? "AND r.status='excluded'" :
+    view === 'eligible' ? "AND r.status<>'excluded'" :
+    view === 'skipped' ? "AND r.status='suppressed'" : '';
   return (await env.DB.prepare(`SELECT r.contact_id,r.email,r.variant,r.status,r.reason,m.status AS delivery
     FROM campaign_recipients r LEFT JOIN messages m ON m.id=r.message_id AND m.product_id=?
-    WHERE r.campaign_id=? ORDER BY r.email LIMIT 26 OFFSET ?`)
+    WHERE r.campaign_id=? ${filter} ORDER BY r.email LIMIT 26 OFFSET ?`)
     .bind(c.product_id, c.id, page * 25).all<Recipient & { delivery: string | null }>()).results;
 }
 

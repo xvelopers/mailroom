@@ -2,6 +2,17 @@
 
 Use **Campaigns** for a one-time email to a reviewed audience. Use a sequence when an event should start a separate run for each person.
 
+## Try a draft with demo contacts
+
+After [starting the local demo](../README.md), open **Fieldwork**. Hover, focus or tap an information icon for help with a field. Press Escape or tap outside to close it.
+
+1. In **Templates → Welcome email**, choose **Duplicate variant**. Keep the language, name the copy `short`, change its subject and choose **Save variant**. The original stays available as `default`.
+2. In **Segments → New segment**, name the segment “Trial accounts”. Set **Contact attribute** to `plan` and **Equals** to `trial`. Choose **Save and preview**. Two sample contacts match in a fresh demo.
+3. Choose **Use in campaign**, select **Welcome email**, then **New campaign**. Name the campaign, choose `short` for **Version B** and `workspace.created` for the conversion event.
+4. Choose **Review recipients**. Check the two sample messages, version assignments and delivery estimate. Stop here for a dry run. The campaign stays in draft until you schedule it.
+
+The preview uses a fictional contact named Alex. Other personal fields may be blank. **Show template variables** reveals the original text. **Send test** in the template editor delivers a real email using the saved version. Test addresses stay out of the contact list unless added separately.
+
 ## Import contacts
 
 Open **Segments → Import and export contacts**, or follow **Import / export** from Contacts. Upload a UTF-8 CSV with a header, up to 1,000 contacts and 1 MiB per file. Only import contacts who agreed to receive updates. The only required column is `email`.
@@ -28,7 +39,7 @@ Choose **New segment**, name the audience and add filters. Each contact must mat
 - Filter by recorded sends, opens, clicks or no recorded opens and clicks. An optional lookback period applies to both the event and activity filters. Untracked mail has no recorded opens or clicks.
 - Topic membership uses the contact preference or the topic default and respects global opt-outs. A contact created by the embedded signup form always needs an explicit subscription to the selected topic.
 
-**Save and preview** shows the match count, blocked count and up to 25 examples. You can export the full segment. Editing a saved segment changes future previews. Previously reviewed campaigns retain their original filters.
+**Save and preview** shows matching, eligible and excluded counts and up to 25 examples. Choose **Use in campaign** to carry the segment into a draft. Campaign review checks the template’s topic and consent rules again. You can export the full segment. Editing a saved segment changes future previews. Previously reviewed campaigns retain their original filters.
 
 ## Review and schedule
 
@@ -41,6 +52,8 @@ Choose **New segment**, name the audience and add filters. Each contact must mat
 The minute cron rotates between due campaigns. It processes up to eight recipients per tick across all projects with at least one second between requests. Large campaigns take multiple ticks. Only the reviewed audience can receive the campaign. Immediately before delivery, the worker checks the address, current filters, topic preferences, opt-outs and global and project suppressions again. **Cancel campaign** stops pending sends. A message already in flight can still arrive.
 
 ## Read results
+
+Use the recipient filters to investigate delivery decisions. **Excluded** shows contacts who did not qualify at review. **Skipped at send** shows people who were eligible at review but no longer qualified when the worker checked again.
 
 The report compares sent, delivered, opened, clicked and converted counts by version. Rates use unique recipients divided by sends for that version. A goal event credits the most recent successful campaign for that contact and goal within seven days. Repeated events count once. Delivery depends on provider feedback, and image blocking or automated link scans can distort engagement. Mailroom does not choose a winning version automatically.
 

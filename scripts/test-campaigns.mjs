@@ -52,7 +52,7 @@ try {
     sql("INSERT INTO templates(id,product_id,key,name,stream,created_at,updated_at) VALUES ('auth','one','auth','Sign-in','auth',1,1)"),
     sql("INSERT INTO contacts(id,product_id,email,created_at,updated_at) VALUES ('other','two','private@example.test',1,1)"),
     ...['default','beta'].map(v => sql(`INSERT INTO template_variants(id,template_id,locale,variant,subject,html,updated_at)
-      VALUES (?,'t','en',?,?,?,1)`,v,v,'Hello ' + v,'<a href="https://one.example/news">News</a>')),
+      VALUES (?,'t','en',?,?,?,1)`,v,v,'Hello ' + v,'<p>Updates from {{ product.name }}</p><a href="https://one.example/news">News</a>')),
   ]);
 
   const request = (url, fields, session = 'one', site = origin) => worker.fetch(new Request(origin + url, {
@@ -74,6 +74,16 @@ try {
 
   const segments = '/p/one/segments';
   const campaigns = '/p/one/campaigns';
+  const editor = '/p/one/templates/monthly';
+  const copy = await page(editor + '?new=1&copy=default');
+  assert.match(copy, /value="Hello default"/);
+  assert.match(copy, /value="alternative"/);
+  assert.match(copy, /data-info-label="Variant"/);
+  const collision = { locale: 'en', variant: 'default', subject: 'Overwrite', text: 'Do not overwrite' };
+  await submit(editor, collision, false);
+  await submit(editor, { ...collision, orig_locale: 'en', orig_variant: 'beta' }, false);
+  assert.equal(await DB.prepare("SELECT subject FROM template_variants WHERE id='default'").first('subject'), 'Hello default');
+  assert.equal(await DB.prepare("SELECT subject FROM template_variants WHERE id='beta'").first('subject'), 'Hello beta');
   const upload = (body, ok = true) => {
     const data = new FormData();
     data.append('file', new Blob([body], { type: 'text/csv' }), 'contacts.csv');
@@ -109,6 +119,15 @@ try {
   const segment = saved.searchParams.get('id');
   const selected = await page(segments + '?id=' + segment);
   assert.match(selected, /user0@example/);
+  assert.match(selected, /plan = free/);
+  assert.match(selected, /data-info-label="Lookback window \(days\)"/);
+  assert.ok(selected.includes(campaigns + '?segment=' + segment));
+  const starter = await page(campaigns + '?segment=' + segment);
+  assert.ok(starter.includes('name="segment" value="' + segment + '"'));
+  const fromSegment = await page(campaigns + '/new?template=monthly&segment=' + segment);
+  assert.ok(fromSegment.includes('value="' + segment + '" selected="">Free</option>'));
+  assert.match(fromSegment, /data-info-label="Topic consent"/);
+  assert.equal((await request(campaigns + '/new?template=monthly&segment=missing')).status, 404);
   assert.doesNotMatch(selected, /user9@example|private@example/);
   assert.doesNotMatch(await (await request(segments + '/contacts.csv?id=' + segment)).text(), /user9@example/);
   assert.match(await page(campaigns), /Monthly/);
@@ -147,6 +166,14 @@ try {
   assert.deepEqual((await metrics()).map(r => r.eligible).sort(), [3,4]);
   assert.match(await page(draft), /Schedule campaign/);
   assert.match(await page(draft), /Suppressed/);
+  assert.match((await page(draft)).replaceAll('<!-- -->', ''), /Allow about 1 minute/);
+  assert.match(await page(draft), /Updates from one/);
+  assert.match(await page(draft), /Show template variables/);
+  const exclusions = await page(draft + '?recipients=excluded');
+  assert.match(exclusions, /aria-label="Recipient filters"/);
+  assert.match(exclusions, /user7@example/);
+  assert.doesNotMatch(exclusions, /user0@example/);
+  assert.doesNotMatch(await page(draft + '?recipients=eligible'), /user7@example/);
   assert.equal((await request(draft.replace('/one/', '/two/'), null, 'two')).status, 404);
   await submit(draft + '/schedule', { when: '' }, false);
   await submit(draft + '/schedule', { confirm: '1', when: '2000-01-01T00:00' }, false);
@@ -196,6 +223,9 @@ try {
     assert.equal(totals.reduce((n,r) => n + r[key], 0), key === 'sent' ? 2 : 1, key);
   }
   assert.match(await page(draft), /Split test results/);
+  const skipped = await page(draft + '?recipients=skipped');
+  assert.match(skipped, /user3@example/);
+  assert.doesNotMatch(skipped, /user0@example|user7@example/);
   const buyers = await submit(segments, { name: 'Buyers', event: 'purchase', days: '7', activity: 'clicked', topic: 'news' });
   const sample = await page(segments + '?id=' + buyers.searchParams.get('id'));
   assert.ok(sample.includes(sent[0].Destination.ToAddresses[0]));
@@ -275,6 +305,32 @@ try {
   assert.equal(await tick(), 1);
   assert.equal(sent.length, prior);
   assert.match(await page(subscribed), /No longer eligible/);
+
+  // A malformed preference must never create a contact, opt someone in, or apply a partial patch.
+  const preferences = body => worker.fetch(new Request(origin + '/v1/contacts/prefs/preferences', {
+    method: 'PATCH',
+    headers: { authorization: 'Bearer test-admin', 'x-mailroom-product': 'one', 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }), { ...env, ADMIN_API_KEY: 'test-admin' });
+  const prefsEmail = 'prefs@example.test';
+  const prefsContact = () => sql("SELECT * FROM contacts WHERE product_id='one' AND external_id='prefs'").first();
+  assert.equal((await preferences({ email: prefsEmail, topics: { news: 'false' } })).status, 422);
+  assert.equal(await prefsContact(), null);
+  assert.equal((await preferences({ email: prefsEmail, topics: { news: false }, unsubscribed_all: true })).status, 200);
+  const prefsId = (await prefsContact()).id;
+  const topicRows = async () => (await sql('SELECT topic,subscribed FROM contact_topics WHERE contact_id=?', prefsId).all()).results;
+  for (const invalid of [
+    { topics: { tips: true, news: 'false' }, unsubscribed_all: false },
+    { topics: { news: 1 } }, { topics: { news: null } }, { topics: [true] }, { topics: null },
+    { topics: { news: true }, unsubscribed_all: 'false' },
+  ]) {
+    assert.equal((await preferences(invalid)).status, 422);
+    assert.deepEqual(await topicRows(), [{ topic: 'news', subscribed: 0 }]);
+    assert.equal((await prefsContact()).unsubscribed_all, 1);
+  }
+  assert.equal((await preferences({ topics: { news: true }, unsubscribed_all: false })).status, 200);
+  assert.deepEqual(await topicRows(), [{ topic: 'news', subscribed: 1 }]);
+  assert.equal((await prefsContact()).unsubscribed_all, 0);
   console.log('Passed campaign CSV, segment, preview, scope, scheduling, cancellation, pacing, opt-out, A/B and attribution checks.');
 } finally {
   globalThis.fetch = realFetch;

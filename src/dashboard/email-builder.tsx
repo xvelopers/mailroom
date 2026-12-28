@@ -1,11 +1,20 @@
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, Code, GripVertical, Heading, Image, Link, Minus, Plus, Text, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
+import { InfoTip } from './ui/info-tip';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 
 const tools = { Heading, Paragraph: Text, Button: Link, Image, Divider: Minus, HTML: Code };
 type Kind = keyof typeof tools;
+const blockHelp: Record<Kind, string> = {
+  Heading: 'Use a short heading to introduce a section of the email.',
+  Paragraph: 'Write body text here. Add a variable such as {{ user.first_name }} to personalize it.',
+  Button: 'Enter the text readers will click and an HTTPS destination or a URL variable such as {{ preferences_url }}.',
+  Image: 'Use a public HTTPS image URL. Describe the image in the alternative text for readers who have images turned off.',
+  Divider: 'Separate two parts of the message with a horizontal line.',
+  HTML: 'This section uses custom markup. Edit it directly here or switch to HTML to edit the whole message.',
+};
 type Block = { id: string; kind: Kind; text: string; url: string };
 const create = (kind: Kind, text = '', url = ''): Block => ({ id: crypto.randomUUID(), kind, text, url });
 const escape = (value: string) =>
@@ -116,7 +125,8 @@ export function EmailBuilder({ source }: { source: HTMLTextAreaElement }) {
             {name}
           </Button>
         ))}
-        {visual && <span className="ml-auto text-xs text-muted-foreground">{blocks.length} blocks</span>}
+        <InfoTip label="Email editor" text="Add and reorder blocks in Visual, or edit the source in HTML. Custom markup stays together in an HTML block." />
+        {visual && <span className="ml-auto text-xs text-muted-foreground">{blocks.length} {blocks.length === 1 ? 'block' : 'blocks'}</span>}
       </div>
       {visual && (
         <div data-visual-editor className="divide-y border-y">
@@ -147,6 +157,7 @@ export function EmailBuilder({ source }: { source: HTMLTextAreaElement }) {
                   </span>
                   <Icon className="size-4" />
                   {b.kind}
+                  <InfoTip label={b.kind} text={blockHelp[b.kind]} />
                   <div className="ml-auto flex gap-1">
                     <Button
                       type="button"

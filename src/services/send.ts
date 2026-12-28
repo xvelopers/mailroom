@@ -55,14 +55,27 @@ export async function sendEmail(env: Env, product: Product, input: SendInput): P
   const template = input.campaignContent?.template ?? await requireTemplate(env, product.id, input.template);
   if (template.product_id !== product.id) throw new HttpError(403, 'Wrong project');
   const stream: Stream = template.stream;
+  // A sequence references a mutable key. Check the exact template being sent,
+  // even when it belonged to the updates stream at enrollment time.
+  if ((input.enrollmentId || input.campaignContent) && stream !== 'updates') {
+    throw new HttpError(409, `Template "${template.key}" must be in the updates stream.`, 'updates_required');
+  }
 
   let contact = input.contact ?? null;
-  if (!contact && input.user && !input.simulate) contact = await upsertContact(env, product.id, { ...input.user, email: input.user.email ?? input.to });
-  if (!contact && stream === 'updates') {
-    if (!isEmail(input.to)) throw new HttpError(400, 'Provide `user` or a valid `to` email', 'recipient_required');
-    contact = await upsertContact(env, product.id, { email: input.to });
+  if (input.test) {
+    // A dashboard test is a real send, but it must never add a new address to
+    // a campaign audience. Match existing preferences by the exact recipient.
+    const email = normalizeEmail(input.to || input.user?.email || '');
+    contact = await env.DB.prepare('SELECT * FROM contacts WHERE product_id=? AND email=?')
+      .bind(product.id, email).first<Contact>();
+  } else if (!input.simulate) {
+    if (!contact && input.user) contact = await upsertContact(env, product.id, { ...input.user, email: input.user.email ?? input.to });
+    if (!contact && stream === 'updates') {
+      if (!isEmail(input.to)) throw new HttpError(400, 'Provide `user` or a valid `to` email', 'recipient_required');
+      contact = await upsertContact(env, product.id, { email: input.to });
+    }
   }
-  const to = normalizeEmail(input.to || contact?.email || (input.simulate && input.user?.email) || '');
+  const to = normalizeEmail(input.to || contact?.email || input.user?.email || '');
   if (!isEmail(to)) throw new HttpError(400, 'Provide `to` or `user.email`', 'recipient_required');
 
   const variants = input.campaignContent?.variants ?? await listVariants(env, template.id);
@@ -90,7 +103,12 @@ export async function sendEmail(env: Env, product: Product, input: SendInput): P
     await log('suppressed', { error: `suppressed: ${suppressed}` });
     return { ...base, status: 'suppressed', reason: suppressed };
   }
-  if (stream === 'updates' && contact && !(await isSubscribed(env, contact, template.topic))) {
+  // Unknown test addresses still need permission under the topic default.
+  const subscribed = stream === 'auth' || input.simulate || (contact
+    ? await isSubscribed(env, contact, template.topic)
+    : !template.topic || await env.DB.prepare('SELECT default_subscribed FROM topics WHERE product_id=? AND key=?')
+      .bind(product.id, template.topic).first<number>('default_subscribed') === 1);
+  if (!subscribed) {
     await log('suppressed', { error: 'unsubscribed' });
     return { ...base, status: 'suppressed', reason: 'unsubscribed' };
   }
