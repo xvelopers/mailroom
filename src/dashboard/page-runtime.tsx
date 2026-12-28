@@ -301,23 +301,27 @@ export function mountDashboardPage(element: HTMLDivElement, refresh: () => Promi
     if (sequenceFlow?.dataset.sequenceFlow) {
       const props: SequenceFlowProps = JSON.parse(sequenceFlow.dataset.sequenceFlow);
       const observeSettings: ObserveSequenceSettings = (update) => {
+        const name = document.getElementById('sequence-name');
         const sync = () => {
           const trigger = element.querySelector<HTMLInputElement>('[name="trigger_event"]');
           const exits = element.querySelector<HTMLInputElement>('#sequence-exits');
-          if (trigger && exits) update(trigger.value, exits.value);
+          if (trigger && exits) update(trigger.value, exits.value, settings() !== saved);
         };
         const onInput = ({ target }: Event) => {
-          if (target instanceof Element && target.matches('[name="trigger_event"], #sequence-exits')) sync();
+          if (target instanceof HTMLInputElement && target.form === original) sync();
         };
+        name?.addEventListener('input', sync);
+        name?.addEventListener('focusout', sync);
         element.addEventListener('input', onInput);
         element.addEventListener('mailroom-select', onInput);
         sync();
         return () => {
+          name?.removeEventListener('input', sync);
+          name?.removeEventListener('focusout', sync);
           element.removeEventListener('input', onInput);
           element.removeEventListener('mailroom-select', onInput);
         };
       };
-      const desktop = () => window.matchMedia('(min-width: 768px)').matches;
       const status = document.querySelector<HTMLFormElement>('form[data-flow-status]');
       status?.addEventListener('submit', event => {
         if (props.active) return;
@@ -328,7 +332,7 @@ export function mountDashboardPage(element: HTMLDivElement, refresh: () => Promi
       }, { signal });
       void Promise.all([import('./sequence-flow'), import('./flow-canvas').catch(() => null)]).then(([{ SequenceFlow }, canvas]) => {
         if (!signal.aborted) roots.push(hydrateRoot(sequenceFlow, <SequenceFlow {...props} observeSettings={observeSettings}
-          Canvas={canvas?.FlowCanvas} desktop={desktop} />));
+          Canvas={canvas?.FlowCanvas} unavailable={!canvas} />));
       }).catch((error: unknown) => console.error('Could not load the flow', error));
     }
 

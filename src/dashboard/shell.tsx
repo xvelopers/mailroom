@@ -3,8 +3,9 @@ import { cn } from 'cn';
 import {
   ArrowUpRight, BookOpen, Boxes, Check, ChevronRight, ChevronsUpDown, CircleDot,
   FileText, Globe2, Inbox, LayoutDashboard, ListChecks, ListFilter, LogOut,
-  Menu, Moon, PanelLeft, Plus, Server, Settings, Users, Workflow, Megaphone, ListFilterPlus, ChartNoAxesCombined, MessagesSquare, Plug, UserRoundCog,
+  Menu, Moon, PanelLeft, Pencil, Plus, Server, Settings, Users, Workflow, Megaphone, ListFilterPlus, ChartNoAxesCombined, MessagesSquare, Plug, UserRoundCog,
 } from 'lucide-react';
+import { Input } from './ui/input';
 import { Button, buttonVariants } from './ui/button';
 import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
@@ -29,7 +30,7 @@ export type ShellProps = {
   workspace?: Workspace;
   section: string;
   detail?: boolean;
-  detailHeader?: { title: string; back?: { href: string; label: string }; actionsHtml?: string };
+  detailHeader?: { title: string; flowId?: string; back?: { href: string; label: string }; actionsHtml?: string };
 };
 
 const links = [
@@ -256,6 +257,7 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
     setDark(value);
   }
   const { workspace, section, detailHeader } = props;
+  const flowId = detailHeader?.flowId;
   useEffect(() => {
     setMenu(false);
   }, [loading, section, workspace?.slug]);
@@ -269,7 +271,7 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
        ...(props.restricted ? [] : [{ label: 'All projects', href: '/' }, ...globalPages.slice(1)])]
     : globalPages;
   return (
-    <div className="flex min-h-dvh flex-col bg-background md:h-dvh md:overflow-hidden" onClick={onLinkClick}>
+    <div className={cn('flex min-h-dvh flex-col bg-background md:h-dvh md:overflow-hidden', flowId && 'h-dvh overflow-hidden')} onClick={onLinkClick}>
       <a href="#main" className="sr-only z-50 focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:rounded-lg focus:bg-background focus:p-2">Skip to content</a>
       <Sheet open={menu} onOpenChange={setMenu}>
         <SheetContent side="left" className="max-h-dvh w-72 gap-0 bg-sidebar p-0">
@@ -299,7 +301,21 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
               <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/60" />
             </>
           )}
-          {detailHeader
+          {flowId && detailHeader ? (
+            <label aria-current="page" className="group flex min-w-0 items-center gap-1" title="Rename flow">
+              <Input key={flowId} form="seq-form" id="sequence-name" name="name" aria-label="Flow name"
+                defaultValue={detailHeader.title} disabled={loading} required pattern=".*\S.*"
+                className="h-8 w-auto min-w-12 max-w-full field-sizing-content truncate rounded-md border-transparent bg-transparent px-1.5 font-medium shadow-none hover:bg-muted focus-visible:border-input focus-visible:ring-1 md:text-[13px] dark:bg-transparent"
+                onKeyDown={event => {
+                  if (event.key !== 'Enter' && event.key !== 'Escape') return;
+                  event.preventDefault();
+                  const input = event.currentTarget as unknown as { value: string; blur(): void };
+                  if (event.key === 'Escape') input.value = detailHeader.title;
+                  input.blur();
+                }} />
+              <Pencil aria-hidden="true" className="size-3 shrink-0 cursor-text text-muted-foreground group-focus-within:hidden" />
+            </label>
+          ) : detailHeader
             ? <span aria-current="page" className="min-w-0 truncate font-medium" title={detailHeader.title}>{detailHeader.title}</span>
             : <span aria-current="page" className="shrink-0 font-medium">{crumb}</span>}
         </nav>
@@ -329,7 +345,7 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
           <Sidebar {...props} rail={rail} dark={dark} onDarkChange={onDarkChange} />
         </aside>
         <div className="dashboard-surface flex min-h-0 min-w-0 flex-1 flex-col md:overflow-hidden">
-          <main id="main" className="min-w-0 flex-1 md:overflow-y-auto" aria-busy={loading || undefined}>
+          <main id="main" className={cn('min-w-0 flex-1 md:overflow-y-auto', flowId && 'min-h-0 overflow-hidden md:overflow-hidden')} aria-busy={loading || undefined}>
             {children}
           </main>
         </div>

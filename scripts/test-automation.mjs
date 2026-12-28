@@ -208,16 +208,23 @@ try {
   }), env);
   const response = await dashboard();
   assert.equal(response.status, 200);
-  const { html } = await response.json();
-  assert.match(html, /Event received/);
-  assert.match(html, /Timed out/);
-  assert.match(html, /Goal conversions/);
+  const { html, shell } = await response.json();
+  assert.ok(shell.detailHeader.flowId);
+  assert.equal(shell.detailHeader.title, draft.name);
+  assert.match(html, /class="flow-workspace"/);
+  assert.doesNotMatch(html, /id="sequence-name"|Flow view|Flow builder/);
+  assert.match(html, /Flow settings/);
+  assert.match(html, /Activity/);
+  const props = JSON.parse(html.match(/data-sequence-flow="([^"]+)"/)[1].replaceAll('&quot;', '"'));
+  assert.equal(props.goal.event, draft.goal.event);
+  assert.deepEqual(props.steps, draft.steps);
   const form = {
     name: 'Updated draft', revision: draft.updated_at, trigger_event: 'ready', goal_event: 'purchase',
     flow_steps: JSON.stringify(draft.steps), entry: 'once', after: 'none',
   };
   assert.match((await dashboard(form)).headers.get('location'), /[?&]ok=/);
   const updated = await client.getSequence('draft');
+  assert.equal(updated.name, 'Updated draft');
   assert.equal(updated.goal.event, 'purchase');
   assert.deepEqual(updated.steps, draft.steps);
   assert.match((await dashboard(form)).headers.get('location'), /[?&]err=/);

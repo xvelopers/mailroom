@@ -161,7 +161,8 @@ function bindTemplateEditor(content: HTMLElement, signal: AbortSignal) {
     if (hint) hint.textContent = 'Save your changes before sending a test.';
   };
   form.addEventListener('input', requireSave, { signal });
-  form.elements.namedItem('sample_data')?.addEventListener('input', requireSave, { signal });
+  const sample = form.elements.namedItem('sample_data');
+  if (sample instanceof Element) sample.addEventListener('input', requireSave, { signal });
   let timer = 0;
   let revision = 0;
   signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
@@ -191,7 +192,9 @@ function bindTemplateEditor(content: HTMLElement, signal: AbortSignal) {
     }
   }
   for (const name of fields) {
-    form.elements.namedItem(name)?.addEventListener('input', () => {
+    const field = form.elements.namedItem(name);
+    if (!(field instanceof Element)) continue;
+    field.addEventListener('input', () => {
       const current = ++revision;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => void renderPreview(current), 300);

@@ -3,7 +3,7 @@ import { Input } from './ui/input';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { AtSign, Circle, CircleCheck, Braces, Eye, History, Inbox as InboxIcon, Mail, MessagesSquare, Paperclip, Search, SlidersHorizontal, Tag, Users, Workflow, Zap } from 'lucide-react';
+import { AtSign, Circle, CircleCheck, Braces, Eye, Inbox as InboxIcon, Mail, MessagesSquare, Paperclip, Search, SlidersHorizontal, Tag, Users, Workflow, Zap } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import type { Env, Product, Stream } from '../env';
@@ -47,7 +47,7 @@ import {
 import { dashboardDocument, Flash } from './layout';
 import { DetailBlock, DetailJumpLink, DetailLayout, type DetailLayoutProps } from './detail-layout';
 import { SequenceFlow, type SequenceFlowProps } from './sequence-flow';
-import { ContactsTable, EnrollmentsTable, EventsTable, TopicsTable, type ContactRow, type EnrollmentRow } from './detail-tables';
+import { ContactsTable, EventsTable, TopicsTable, type ContactRow, type EnrollmentRow } from './detail-tables';
 import { ContactActivity, ContactSidebar, contactPath, recipientLogs } from './contact-timeline';
 import { getContactTimeline, messageVisibility, updateContactTopic } from '../services/contactTimeline';
 import { Alert } from './ui/alert';
@@ -1542,6 +1542,9 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
   const flow: SequenceFlowProps = {
     action: base,
     revision: s.updated_at,
+    recent,
+    stats,
+    goal,
     options,
     events: options.events,
     enrolled: stats.active + stats.completed + stats.exited,
@@ -1559,52 +1562,43 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
     sent: Object.fromEntries(perStep),
     outcomes: Object.fromEntries(decisions.results.map(({ id, path, n }) => [id + '/' + path, n])),
   };
-  return DetailPage(c, productNav(p, 'sequences'), {
-    title: s.name,
-    back: { href: projectPath(p.slug, 'sequences'), label: 'Back to flows' },
-    metadata: (
-      <>
-        <code>{s.key}</code>
-        <StatusPill status={s.status} />
-        <span>{s.entry === 'every_time' ? 'Runs every time' : s.allow_reenroll ? 'One run at a time' : 'Runs once per contact'}</span>
-      </>
-    ),
-    updated: <time dateTime={new Date(s.updated_at).toISOString()}>Updated {ago(s.updated_at)}</time>,
-    jump: <DetailJumpLink href="#sequence-settings">Settings</DetailJumpLink>,
-    actions: (
-      <>
-        <form method="post" data-flow-status="" action={`${base}/status`}>
-          <input type="hidden" name="status" defaultValue={s.status === 'active' ? 'paused' : 'active'} />
-          <Button type="submit" variant="outline" size="sm" disabled={s.status === 'paused' && !steps.some((step) => step.template_key)}>{s.status === 'active' ? 'Pause' : 'Activate'}</Button>
-        </form>
-        <Button type="submit" size="sm" form="seq-form">Save flow</Button>
-        <InfoTip label="Saving and activation" text="Save before activating. Pausing stops new runs and sends. Wait deadlines keep running and stop events still apply." />
-      </>
-    ),
-    sidebarLabel: 'Flow settings and enrollment',
-    sidebar: (
-      <>
-        <DetailBlock title="Flow settings" id="sequence-settings" icon={SlidersHorizontal}>
-          <div className="grid gap-3">
-            <Field>
-              <FieldLabel htmlFor="sequence-name" help="Rename the flow in the dashboard. Its identifier and existing runs stay the same.">Name</FieldLabel>
-              <Input id="sequence-name" form="seq-form" name="name" defaultValue={s.name} />
-            </Field>
+  const actions = (
+    <>
+      <StatusPill status={s.status} />
+      <form method="post" data-flow-status="" action={`${base}/status`}>
+        <input type="hidden" name="status" defaultValue={s.status === 'active' ? 'paused' : 'active'} />
+        <Button type="submit" variant="outline" size="sm" disabled={s.status === 'paused' && !steps.some((step) => step.template_key)}>{s.status === 'active' ? 'Pause' : 'Activate'}</Button>
+      </form>
+      <Button type="submit" size="sm" form="seq-form">Save flow</Button>
+    </>
+  );
+  const body = (
+    <div className="flow-workspace">
+      <section className="relative min-h-0 min-w-0 overflow-hidden" aria-label="Flow canvas" data-sequence-flow={JSON.stringify(flow)}>
+        <SequenceFlow {...flow} />
+      </section>
+      <aside className="flex min-h-0 min-w-0 flex-col border-t bg-background @min-[38rem]/detail:border-t-0 @min-[38rem]/detail:border-l" aria-labelledby="sequence-settings">
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+          <SlidersHorizontal className="size-4 text-muted-foreground" />
+          <h2 className="text-sm! font-medium! tracking-normal!" id="sequence-settings">Flow settings</h2>
+          <InfoTip label="Saving and activation" text="Save before activating. Saving an active flow can change remaining steps for current runs. Pausing stops new runs and sends. Wait deadlines keep running and stop events still apply." />
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="grid gap-4 p-4">
+            <Flash {...flash(c)} />
             <TriggerPicker options={options} project={`/p/${p.slug}`} current={s.trigger_event} />
             <Field>
-              <FieldLabel htmlFor="sequence-exits" help="Any listed event ends this contact’s current runs, even while paused. A stop event cannot also be a wait step.">Stops on events</FieldLabel>
+              <FieldLabel htmlFor="sequence-exits" help="Separate event names with commas. Any of these events ends a run, even while paused. Choose different events for wait steps.">Stops on events</FieldLabel>
               <Input id="sequence-exits" form="seq-form" name="exit_events" defaultValue={flow.exitEvents.join(', ')}
-                placeholder="user.upgraded" list="sequence-events" aria-describedby="sequence-exits-hint" />
-              <span id="sequence-exits-hint" className="text-xs text-muted-foreground">Separate declared events with commas.</span>
+                placeholder="user.upgraded" list="sequence-events" />
               <datalist id="sequence-events">{options.events.map(event => <option key={event} value={event} />)}</datalist>
             </Field>
             <Field>
-              <FieldLabel htmlFor="sequence-goal" help="Each run keeps the goal it started with. The same event can count for several qualifying runs, even after the last email.">Conversion goal</FieldLabel>
+              <FieldLabel htmlFor="sequence-goal" help="Track one conversion per enrollment within 30 days. Each run keeps its original goal. Add the event to stop events to end the flow too.">Conversion goal</FieldLabel>
               <FormSelect id="sequence-goal" form="seq-form" name="goal_event" defaultValue={s.goal_event ?? ''}>
                 <option value="">No goal</option>
                 {options.events.map(event => <option key={event} value={event}>{event}</option>)}
               </FormSelect>
-              <span className="text-xs text-muted-foreground">Track one conversion per new enrollment within 30 days. Add the event to stop events to end the flow too.</span>
             </Field>
             <Field>
               <FieldLabel htmlFor="sequence-entry" help="Once keeps one run per contact unless you allow a restart. Every time starts a separate run for each event, so emails can overlap.">Runs</FieldLabel>
@@ -1621,44 +1615,32 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
                 <option value="reenroll">Restart on the next trigger</option>
               </FormSelect>
             </Field>
+
           </div>
-        </DetailBlock>
-        {s.trigger_event === '@manual' && <DetailBlock title="Enroll a contact" icon={Users} help="Only an existing contact can enter. The saved flow and subscription rules apply.">
-          {s.status === 'active' ? (
-            <form method="post" action={base + '/enroll'} className="grid gap-3" data-confirm="Enroll this contact in the live flow? This can send real emails.">
-              <Input type="email" name="email" aria-label="Contact email" placeholder="Contact email" required />
-              <Button type="submit" variant="outline">Enroll contact</Button>
-            </form>
-          ) : <p className="text-xs text-muted-foreground">Activate this flow to enroll contacts manually.</p>}
-        </DetailBlock>}
-        <DetailBlock title="Enrollment" icon={Users}>
-          <dl className="divide-y text-sm">
-            <div className="flex flex-wrap items-center gap-2 justify-between py-1.5"><dt>In progress <InfoTip label="In progress" text="Runs still waiting for a step, including those on hold during a pause." /></dt><dd className="font-semibold tabular-nums">{stats.active}</dd></div>
-            <div className="flex flex-wrap items-center gap-2 justify-between py-1.5"><dt>Completed <InfoTip label="Completed" text="Runs that reached the end of their path. A completed run can still reach its conversion goal." /></dt><dd className="font-semibold tabular-nums">{stats.completed}</dd></div>
-            <div className="flex flex-wrap items-center gap-2 justify-between pt-1.5"><dt>Exited <InfoTip label="Exited" text="Runs that ended early. Check recent enrollments for reasons such as a stop event or failed delivery." /></dt><dd className="font-semibold tabular-nums">{stats.exited}</dd></div>
-          </dl>
-        </DetailBlock>
-        {goal && <DetailBlock title="Goal conversions" icon={Workflow}>
-          <p className="font-mono text-xs wrap-anywhere">{goal.event}</p>
-          <p className="text-2xl font-semibold tabular-nums">{goal.rate === null ? '—' : `${Number((goal.rate * 100).toFixed(1))}%`}</p>
-          <p className="text-sm">{goal.converted} of {goal.enrolled} enrollments reached this goal within {goal.window_days} days of entry.</p>
-          <p className="text-xs text-muted-foreground">Includes ongoing runs and conversions after the last email. Only runs that started with this goal count.</p>
-        </DetailBlock>}
-      </>
-    ),
-    children: (
-      <>
-        <section className="detail-section" aria-labelledby="sequence-flow-title" data-sequence-flow={JSON.stringify(flow)}>
-          <SequenceFlow {...flow} />
-        </section>
-        <section className="detail-section bg-muted/55" aria-labelledby="recent-enrollments-title">
-          <CardTitle id="recent-enrollments-title" icon={History}>Recent enrollments
-            <InfoTip label="Recent enrollments" text="The 25 most recently updated runs. Email totals include messages currently marked sent or delivered. The next step may be an email, a decision or a wait deadline." />
-          </CardTitle>
-          <EnrollmentsTable rows={recent} trigger={s.trigger_event} paused={s.status === 'paused'} />
-        </section>
-      </>
-    ),
+          {s.trigger_event === '@manual' && <DetailBlock title="Enroll a contact" icon={Users} help="Only an existing contact can enter. The saved flow and subscription rules apply.">
+            {s.status === 'active' ? (
+              <form method="post" action={base + '/enroll'} className="grid gap-3" data-confirm="Enroll this contact in the live flow? This can send real emails.">
+                <Input type="email" name="email" aria-label="Contact email" placeholder="Contact email" required />
+                <Button type="submit" variant="outline">Enroll contact</Button>
+              </form>
+            ) : <p className="text-xs text-muted-foreground">Activate this flow to enroll contacts manually.</p>}
+          </DetailBlock>}
+          <div className="flex flex-wrap justify-between gap-2 border-t px-4 py-3 text-xs text-muted-foreground">
+            <span className="font-mono" title="Flow key">{s.key}</span>
+            <time dateTime={new Date(s.updated_at).toISOString()}>Updated {ago(s.updated_at)}</time>
+          </div>
+        </div>
+      </aside>
+    </div>
+  );
+  return Page(c, `${s.name} · ${p.name}`, productNav(p, 'sequences'), body, {
+    detail: true,
+    detailHeader: {
+      title: s.name,
+      flowId: base + '/' + s.updated_at,
+      back: { href: projectPath(p.slug, 'sequences'), label: 'Back to flows' },
+      actionsHtml: renderToString(actions),
+    },
   });
 });
 

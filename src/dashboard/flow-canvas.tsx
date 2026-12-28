@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Background, BaseEdge, getSmoothStepPath, Handle, Panel, Position, ReactFlow, useNodesState, useReactFlow, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react';
+import { Background, BaseEdge, getSmoothStepPath, Handle, Panel, Position, ReactFlow, useNodesState, useReactFlow, useViewportStore, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react';
 import { graphlib, layout } from '@dagrejs/dagre';
 import { Check, Clock3, Copy, GitBranch, GripVertical, Mail, Maximize, Minus, Plus, Zap } from 'lucide-react';
 import { cn } from 'cn';
@@ -83,7 +83,7 @@ function graphFor(props: FlowCanvasProps) {
     for (const source of parents) {
       // Rank from the trigger so both branch labels start at the same height.
       graph.setEdge(id, source);
-      edges.push({ id: source + '/' + id, source, target: id, type: parents.length > 1 ? 'merge' : 'smoothstep', pathOptions: { offset: 4 }, style: { stroke: 'var(--muted-foreground)', strokeWidth: 1.25, opacity: 0.65 } });
+      edges.push({ id: source + '/' + id, source, target: id, ...(parents.length > 1 ? { type: 'merge' } : { type: 'smoothstep', pathOptions: { offset: 4 } }), style: { stroke: 'var(--muted-foreground)', strokeWidth: 1.25, opacity: 0.65 } });
     }
     return id;
   }
@@ -170,15 +170,39 @@ function graphFor(props: FlowCanvasProps) {
   return { nodes, edges };
 }
 
-function Zoom({ count }: { count: number }) {
-  const { zoomIn, zoomOut, fitView } = useReactFlow();
+const fitOptions = { padding: { top: '68px', bottom: '64px', x: '20px' }, maxZoom: 1 } as const;
+
+function Zoom({ nodes }: { nodes: Block[] }) {
+  const { zoomIn, zoomOut, fitView, setViewport } = useReactFlow();
+  const width = useViewportStore(state => state.width);
+  const height = useViewportStore(state => state.height);
+  const start = nodes[0].position;
+  const previous = useRef({ width: 0, height: 0, count: 0, center: 0 });
   useEffect(() => {
-    void fitView({ padding: '20px', minZoom: 0.55, maxZoom: 1 });
-  }, [count, fitView]);
+    if (!width || !height) return;
+    const center = start.x + nodes[0].width! / 2;
+    const prev = previous.current;
+    previous.current = { width, height, count: nodes.length, center };
+    const resize = prev.width !== width || prev.height !== height;
+    if (!resize && prev.count === nodes.length && prev.center === center) return;
+    const bounds = nodes.reduce((box, n) => ({
+      left: Math.min(box.left, n.position.x),
+      right: Math.max(box.right, n.position.x + n.width!),
+      bottom: Math.max(box.bottom, n.position.y + n.height!),
+    }), { left: center, right: center, bottom: start.y });
+    const scale = Math.min((width - 40) / (bounds.right - bounds.left), (height - 132) / (bounds.bottom - start.y));
+    if (scale >= 0.75) {
+      void fitView(fitOptions);
+    } else if (resize) {
+      // On phones and long flows, begin at the trigger and let Fit show the overview.
+      const zoom = Math.min(1, (width - 32) / nodes[0].width!);
+      void setViewport({ x: width / 2 - center * zoom, y: 76 - start.y * zoom, zoom });
+    }
+  }, [width, height, nodes, start, fitView, setViewport]);
   return <Panel position="bottom-left" className="flex gap-0.5 rounded-lg border bg-background p-1">
     <Button size="icon-sm" type="button" variant="ghost" aria-label="Zoom out" onClick={() => void zoomOut()}><Minus /></Button>
     <Button size="icon-sm" type="button" variant="ghost" aria-label="Zoom in" onClick={() => void zoomIn()}><Plus /></Button>
-    <Button size="sm" type="button" variant="ghost" onClick={() => void fitView({ padding: '20px', maxZoom: 1 })}><Maximize />Fit</Button>
+    <Button size="sm" type="button" variant="ghost" onClick={() => void fitView(fitOptions)}><Maximize />Fit</Button>
   </Panel>;
 }
 
@@ -202,10 +226,10 @@ export function FlowCanvas(props: FlowCanvasProps) {
     }
     return nearest;
   }
-  return <div className="relative -mx-[var(--page-gutter)] h-[clamp(34rem,calc(100dvh-17rem),60rem)] border-y bg-muted/25" data-flow-canvas="">
+  return <div className="relative h-full w-full bg-muted/30" data-flow-canvas="">
     <ReactFlow<Block> nodes={nodes} edges={graph.edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange}
       nodesConnectable={false} edgesReconnectable={false} elementsSelectable={false} deleteKeyCode={null}
-      fitView fitViewOptions={{ padding: '20px', minZoom: 0.55, maxZoom: 1 }} minZoom={0.12} maxZoom={1.6}
+      minZoom={0.12} maxZoom={1.6}
       onNodeDragStart={() => setDragging(true)}
       onNodeDrag={(event, node) => {
         const next = dropTarget(event, node);
@@ -221,8 +245,8 @@ export function FlowCanvas(props: FlowCanvasProps) {
         setNodes([...graph.nodes]);
         if (next) props.onMove(node.data.slot!, next.data.slot!);
       }}>
-      <Background gap={18} size={1} color="var(--border)" />
-      <Zoom count={nodes.length} />
+      <Background gap={20} size={1.2} color="color-mix(in srgb, var(--muted-foreground) 25%, transparent)" />
+      <Zoom nodes={graph.nodes} />
       {dragging && <Panel position="top-center" className="rounded border bg-background px-3 py-1 text-xs">Drop on a + to move</Panel>}
     </ReactFlow>
   </div>;

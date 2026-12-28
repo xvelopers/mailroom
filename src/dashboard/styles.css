@@ -179,7 +179,18 @@
   .detail-sidebar { @apply h-full min-w-0 bg-muted/55; }
   .detail-sidebar :is(.preview-frame, .preview-text) { @apply h-[clamp(17rem,40vh,28rem)] w-full; }
   .detail-sidebar .preview-text { @apply whitespace-pre-wrap; }
-  .sequence-node { @apply grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2 sm:gap-x-4; }
+  .detail-page:has(> .flow-workspace) { height: 100%; }
+  .flow-workspace {
+    @apply grid min-h-0 min-w-0 flex-1;
+    grid-template-rows: minmax(0, 1fr) min(35%, 18rem);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  @container detail (width >= 38rem) {
+    .flow-workspace {
+      grid-template-columns: minmax(0, 1fr) clamp(17rem, 26cqi, 21rem);
+      grid-template-rows: minmax(0, 1fr);
+    }
+  }
 
   @container detail-primary (width >= 32rem) {
     .detail-form-grid { @apply grid-cols-2; }

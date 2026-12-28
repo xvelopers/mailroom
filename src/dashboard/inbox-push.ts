@@ -88,7 +88,7 @@ export function mountInboxPush(root: ParentNode): () => void {
       body: JSON.stringify(data),
     });
     if (response.redirected || !response.ok) throw new Error('Request failed');
-    const result = await response.json();
+    const result = await response.json() as { enabled?: unknown } | null;
     if (typeof result?.enabled !== 'boolean') throw new Error('Invalid notification response');
     return result.enabled;
   };

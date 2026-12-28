@@ -80,13 +80,13 @@ export function FlowStart({ options, current, project, changed }: FlowStartProps
         </Field>}
       </>}
       <Field>
-        <FieldLabel htmlFor="sequence-trigger" help="Choose how people enter the flow. Changing this affects future enrollments.">Start when</FieldLabel>
+        <FieldLabel htmlFor="sequence-trigger" help={current ? triggers[kind][1] : 'Choose how people enter the flow. Changing this affects future enrollments.'}>Start when</FieldLabel>
         <SelectField id="sequence-trigger" open={open} onOpenChange={setOpen} value={kind} onValueChange={value => {
           setKind(value as TriggerKind);
           setTarget('');
           setDeclare(value === 'event' && !events.length);
         }} options={Object.entries(triggers).map(([value, [label]]) => ({ value, label }))} />
-        <p className="text-xs leading-relaxed text-muted-foreground">{triggers[kind][1]}</p>
+        {!current && <p className="text-xs leading-relaxed text-muted-foreground">{triggers[kind][1]}</p>}
       </Field>
       {choices && <Field>
         <FieldLabel htmlFor="flow-source">{declare ? 'New event name' : field}</FieldLabel>

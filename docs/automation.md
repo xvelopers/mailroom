@@ -20,8 +20,10 @@ The scheduler checks up to 12 due segment and date triggers per minute, oldest c
 
 ## Edit and test
 
+Click the flow name in the breadcrumb to rename it. Press Escape to restore the saved name. **Save flow** saves the name, settings and steps together. The flow key and API URL stay the same. Settings stay beside the canvas on wide screens and below it on phones. Open **Activity** to review recent enrollments and conversions.
+
 1. Click **+** to insert an email, **If / else** decision or **Wait for event** step. Each decision has two paths that rejoin at the next step below it. An empty path continues immediately.
-2. Select a step to edit it, then choose **Apply changes**. Drag its grip to another **+** to move the step with its branches. Use **List** for arrow controls on smaller screens. Duplicate, undo and redo work on unsaved step changes.
+2. Select a step to edit it, then choose **Apply changes**. Drag its grip to another **+** to move the step with its branches. Use **Fit** for an overview or zoom in to work on a branch. Duplicate, undo and redo work on unsaved step changes.
 3. Choose **Test** and supply fictional contact attributes and event properties as JSON objects. Enter event names to simulate successful waits. The preview runs in the browser without enrollment, delivery or eligibility checks.
 4. Choose **Save flow**, review repeat and stop rules and activate when ready. Changes saved on an active flow can affect runs in progress. Step conversions count runs that reached that step and met the current goal. The same conversion may appear at several steps.
 

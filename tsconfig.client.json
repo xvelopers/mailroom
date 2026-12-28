@@ -4,5 +4,6 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["node", "vite/client"]
   },
-  "include": ["src/dashboard/client.tsx", "vite.config.ts"]
+  "exclude": [],
+  "include": ["types/dashboard.d.ts", "src/dashboard/client.tsx", "vite.config.ts"]
 }
