@@ -3,7 +3,7 @@ import type { InboxMessage } from '../services/inbox';
 import type { Note } from '../services/inboxTools';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
-import { NativeSelect } from './ui/native-select';
+import { FormSelect } from './form-select';
 import { Textarea } from './ui/textarea';
 
 export function TeamTools({ m, action, members, labels, notes }: {
@@ -27,18 +27,18 @@ export function TeamTools({ m, action, members, labels, notes }: {
           </summary>
           <div className="space-y-3 rounded-lg border p-3">
             <form action={action} method="post" className="flex items-center gap-2">
-              <NativeSelect className="flex-1" name="assignee" aria-label="Assign to" defaultValue={m.assignee || ''}>
+              <FormSelect className="flex-1" name="assignee" aria-label="Assign to" defaultValue={m.assignee || ''}>
                 <option value="">Unassigned</option>
                 {members.map(email => <option value={email} key={email}>{email}</option>)}
-              </NativeSelect>
+              </FormSelect>
               <Button type="submit" size="sm" variant="outline" name="action" value="assign">Assign</Button>
             </form>
             {m.status === 'inbox' && !m.trashed_at && <form action={action} method="post" className="flex items-center gap-2">
-              <NativeSelect className="flex-1" name="hours" aria-label="Snooze duration" defaultValue={snoozed ? '0' : '24'}>
+              <FormSelect className="flex-1" name="hours" aria-label="Snooze duration" defaultValue={snoozed ? '0' : '24'}>
                 {snoozed && <option value="0">Return to inbox now</option>}
                 <option value="1">One hour</option><option value="4">Four hours</option>
                 <option value="24">One day</option><option value="72">Three days</option><option value="168">One week</option>
-              </NativeSelect>
+              </FormSelect>
               <Button type="submit" size="sm" variant="outline" name="action" value="snooze"><Clock /> {snoozed ? 'Update' : 'Snooze'}</Button>
             </form>}
             <form action={action} method="post" className="flex items-center gap-2">

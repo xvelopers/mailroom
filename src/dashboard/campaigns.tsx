@@ -22,7 +22,7 @@ import { Checkbox } from './ui/checkbox';
 import { DataTable } from './ui/data-table';
 import { Field, FieldLabel } from './ui/field';
 import { Input } from './ui/input';
-import { NativeSelect } from './ui/native-select';
+import { FormSelect } from './form-select';
 
 const grid = 'grid min-w-0 items-end gap-4 sm:grid-cols-2 xl:grid-cols-3';
 const actions = 'flex flex-wrap items-center gap-2';
@@ -43,10 +43,10 @@ function Choices({ id, label, value, options, empty }: {
 }) {
   return (
     <Labeled id={id} label={label}>
-      <NativeSelect id={id} name={id} defaultValue={value} required={!empty}>
+      <FormSelect id={id} name={id} defaultValue={value} required={!empty}>
         {empty && <option value="">{empty}</option>}
         {options.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-      </NativeSelect>
+      </FormSelect>
     </Labeled>
   );
 }
@@ -163,7 +163,7 @@ async function campaignIndex(c: C, p: Product) {
     children: (
       <>
         {canEdit(c) && (updates.length ? (
-          <form method="get" action={root + '/new'} className="flex flex-wrap items-end gap-3">
+          <form method="get" action={root + '/new'} className="grid items-end gap-3 p-4 sm:grid-cols-[minmax(0,20rem)_auto] sm:justify-start sm:px-6">
             <Choices id="template" label="Updates template" options={updates.map(t => [t.key, t.name + ' · ' + (t.topic || 'All updates')])} />
             <Button type="submit">New campaign</Button>
           </form>

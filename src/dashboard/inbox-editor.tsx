@@ -8,7 +8,7 @@ import { Alert } from './ui/alert';
 import { Button, buttonVariants } from './ui/button';
 import { Field, FieldLabel } from './ui/field';
 import { Input } from './ui/input';
-import { NativeSelect } from './ui/native-select';
+import { FormSelect } from './form-select';
 import { Checkbox } from './ui/checkbox';
 import { Textarea } from './ui/textarea';
 
@@ -35,10 +35,10 @@ export function MessageEditor({ editor, reply }: { editor: EditorData; reply?: b
           <label className="ml-1 inline-flex items-center gap-2 text-xs">
             <Checkbox name="rich" value="1" defaultChecked={!!draft?.rich} /> Rich text
           </label>
-          {snippets.length > 0 && <NativeSelect className="max-w-48" aria-label="Insert saved text" data-insert>
+          {snippets.length > 0 && <FormSelect className="max-w-48" aria-label="Insert saved text" data-insert>
             <option value="">Insert saved text</option>
             {snippets.map(item => <option key={item.id} data-kind={item.kind} value={item.body}>{item.kind === 'signature' ? 'Signature · ' : ''}{item.name}</option>)}
-          </NativeSelect>}
+          </FormSelect>}
           <a className={buttonVariants({ variant: 'link', size: 'sm' })} target="_blank" rel="noopener" href={inboxPath(slug) + '/snippets'}>
             Saved replies &amp; signatures
           </a>
@@ -99,10 +99,10 @@ export function Compose({ editor, token, addresses, ready, region, support }: {
         <form method="post" encType="multipart/form-data" action={inboxPath(slug) + '/compose'} className="space-y-4">
           <input type="hidden" name="compose_token" value={token} />
           <Field><FieldLabel htmlFor="compose-from">From</FieldLabel>
-            <NativeSelect id="compose-from" name="from" required defaultValue={draft?.from_email ?? addresses[0]}>
+            <FormSelect id="compose-from" name="from" required defaultValue={draft?.from_email ?? addresses[0]}>
               {draft && !addresses.includes(draft.from_email) && <option value="">Choose a new sender</option>}
               {addresses.map(address => <option key={address} value={address}>{address}</option>)}
-            </NativeSelect>
+            </FormSelect>
           </Field>
           <Field><FieldLabel htmlFor="compose-to">To</FieldLabel>
             <Input required type="email" name="to" id="compose-to" maxLength={254} defaultValue={draft?.to_email} placeholder="recipient@example.com" />
@@ -146,7 +146,7 @@ export function SavedText({ slug, items }: { slug: string; items: Snippet[] }) {
       <form method="post" action={action} className="space-y-3">
         <p className="text-sm text-muted-foreground">Private to your account in this project. Save with the same type and name to replace an entry.</p>
         <Field><FieldLabel htmlFor="text-kind">Type</FieldLabel>
-          <NativeSelect name="kind" id="text-kind"><option value="reply">Saved reply</option><option value="signature">Signature</option></NativeSelect>
+          <FormSelect name="kind" id="text-kind"><option value="reply">Saved reply</option><option value="signature">Signature</option></FormSelect>
         </Field>
         <Field><FieldLabel htmlFor="text-name">Name</FieldLabel><Input name="name" id="text-name" required maxLength={64} /></Field>
         <Field><FieldLabel htmlFor="text-body">Text</FieldLabel><Textarea name="body" id="text-body" required maxLength={4000} rows={5} /></Field>

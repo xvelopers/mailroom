@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 import { Badge } from './ui/badge';
 import { Button, buttonVariants } from './ui/button';
-import { NativeSelect } from './ui/native-select';
+import { FormSelect } from './form-select';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 import { Field, FieldLabel } from './ui/field';
@@ -335,12 +335,12 @@ export function registerPlatform(dash: Hono<DashEnv>) {
             <DetailBlock title="Email delivery">
               <Field>
                 <FieldLabel htmlFor="provider">Product emails and campaigns</FieldLabel>
-                <NativeSelect name="provider" id="provider" defaultValue={opts?.delivery || 'ses'}>
+                <FormSelect name="provider" id="provider" defaultValue={opts?.delivery || 'ses'}>
                   <option value="ses">Amazon SES</option>
                   <option disabled={!c.env.RESEND_API_KEY} value="resend">
                     Resend{!c.env.RESEND_API_KEY && ' · key required'}
                   </option>
-                </NativeSelect>
+                </FormSelect>
               </Field>
               <p className="text-xs text-muted-foreground">
                 Verify sender identities with your chosen provider. Inbox replies and dashboard sign-in still use Amazon
@@ -379,14 +379,14 @@ export function registerPlatform(dash: Hono<DashEnv>) {
               </Field>
               <Field>
                 <FieldLabel htmlFor="signup_topic">Double opt-in signup form</FieldLabel>
-                <NativeSelect id="signup_topic" name="topic" defaultValue={opts?.signup_topic ?? ''}>
+                <FormSelect id="signup_topic" name="topic" defaultValue={opts?.signup_topic ?? ''}>
                   <option value="">Disabled</option>
                   {topics.results.map((t) => (
                     <option key={t.key} value={t.key}>
                       {t.name}
                     </option>
                   ))}
-                </NativeSelect>
+                </FormSelect>
               </Field>
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" name="chat" defaultChecked={!!opts?.chat} /> Enable live chat
@@ -510,11 +510,11 @@ export function registerPlatform(dash: Hono<DashEnv>) {
                 <FieldLabel htmlFor="member">Email address</FieldLabel>
                 <Input type="email" name="email" id="member" required placeholder="teammate@example.com" />
               </Field>
-              <NativeSelect name="role" aria-label="Role">
+              <FormSelect name="role" aria-label="Role">
                 <option value="viewer">Viewer</option>
                 <option value="support">Support</option>
                 <option value="editor">Editor</option>
-              </NativeSelect>
+              </FormSelect>
               <Button type="submit">Save access</Button>
             </form>
             <p className="text-xs text-muted-foreground">

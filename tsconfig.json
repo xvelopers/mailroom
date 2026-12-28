@@ -13,5 +13,5 @@
     "isolatedModules": true
   },
   "include": ["src", "workers"],
-  "exclude": ["src/dashboard/client.tsx", "src/dashboard/interactions.ts", "src/dashboard/page-runtime.tsx", "src/dashboard/inbox-push.ts", "src/dashboard/email-builder.tsx"]
+  "exclude": ["src/dashboard/client.tsx", "src/dashboard/interactions.ts", "src/dashboard/page-runtime.tsx", "src/dashboard/inbox-push.ts", "src/dashboard/email-builder.tsx", "src/dashboard/mount-selects.tsx"]
 }

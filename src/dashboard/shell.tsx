@@ -166,31 +166,35 @@ function Sidebar({ workspace, workspaces, section, email, rail, restricted, role
     </div>
   );
   return (
-    <nav aria-label="Main navigation" className={cn('flex h-full flex-col gap-5 overflow-y-auto py-4', rail ? 'px-2' : 'px-2.5')}>
-      {group('Workspace', workspace ? ['overview', 'inbox', 'chat', 'contacts', 'reports', 'messages'] : ['overview'])}
-      {workspace ? (
-        <>
-          {group('Marketing', ['campaigns', 'segments', 'templates', 'sequences', 'events', 'topics'])}
-          {group('Settings', ['team', 'integrations', 'domains', 'settings'])}
-        </>
-      ) : (
-        <div>
-          {!rail && <p className="mb-1 flex justify-between px-2.5 text-xs text-muted-foreground">Projects <span>{workspaces.length}</span></p>}
-          {workspaces.map(item => (
-            <a key={item.slug} className={row} href={projectPath(item.slug)} aria-label={item.name} title={rail ? item.name : item.domain}>
-              <WorkspaceAvatar compact workspace={item} />
-              {!rail && <span className="truncate">{item.name}</span>}
-            </a>
-          ))}
-          {(!workspaces.length || section === 'new') && link(globalPages[1], globalPages[1].href)}
+    <>
+      <nav aria-label="Main navigation" className={cn('flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pt-4 pb-2', rail ? 'px-2' : 'px-2.5')}>
+        {group('Workspace', workspace ? ['overview', 'inbox', 'chat', 'contacts', 'reports', 'messages'] : ['overview'])}
+        {workspace ? (
+          <>
+            {group('Marketing', ['campaigns', 'segments', 'templates', 'sequences', 'events', 'topics'])}
+            {group('Settings', ['team', 'integrations', 'domains', 'settings'])}
+          </>
+        ) : (
+          <div>
+            {!rail && <p className="mb-1 flex justify-between px-2.5 text-xs text-muted-foreground">Projects <span>{workspaces.length}</span></p>}
+            {workspaces.map(item => (
+              <a key={item.slug} className={row} href={projectPath(item.slug)} aria-label={item.name} title={rail ? item.name : item.domain}>
+                <WorkspaceAvatar compact workspace={item} />
+                {!rail && <span className="truncate">{item.name}</span>}
+              </a>
+            ))}
+            {(!workspaces.length || section === 'new') && link(globalPages[1], globalPages[1].href)}
+          </div>
+        )}
+        <div className="mt-auto">
+          {!restricted && link(globalPages[2], globalPages[2].href)}
+          <a href="/llms.txt" target="_blank" rel="noreferrer" aria-label="Integration guide" title="Integration guide" className={row}>
+            <BookOpen className="size-4" />{!rail && <>Integration guide <ArrowUpRight className="ml-auto size-3.5 text-muted-foreground" /></>}
+          </a>
         </div>
-      )}
-      <div className="mt-auto">
-        {!restricted && link(globalPages[2], globalPages[2].href)}
-        <a href="/llms.txt" target="_blank" rel="noreferrer" aria-label="Integration guide" title="Integration guide" className={row}>
-          <BookOpen className="size-4" />{!rail && <>Integration guide <ArrowUpRight className="ml-auto size-3.5 text-muted-foreground" /></>}
-        </a>
-        <div className="mt-2 border-t pt-3">
+      </nav>
+      <div className={cn('shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))]', rail ? 'px-2' : 'px-2.5')}>
+        <div className="border-t pt-3">
           <DropdownMenu>
             <DropdownMenuTrigger aria-label="Account menu" className={cn('flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring', rail && 'justify-center px-0')}>
               <span className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-xs font-medium uppercase">{email.slice(0, 1)}</span>
@@ -217,7 +221,7 @@ function Sidebar({ workspace, workspaces, section, email, rail, restricted, role
           </DropdownMenu>
         </div>
       </div>
-    </nav>
+    </>
   );
 }
 
@@ -268,7 +272,7 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
     <div className="flex min-h-dvh flex-col bg-background md:h-dvh md:overflow-hidden" onClick={onLinkClick}>
       <a href="#main" className="sr-only z-50 focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:rounded-lg focus:bg-background focus:p-2">Skip to content</a>
       <Sheet open={menu} onOpenChange={setMenu}>
-        <SheetContent side="left" className="w-72 gap-0 bg-sidebar p-0">
+        <SheetContent side="left" className="max-h-dvh w-72 gap-0 bg-sidebar p-0">
           <SheetTitle className="sr-only">Mailroom navigation</SheetTitle>
           <div className="flex h-13 shrink-0 items-center border-b px-4"><Brand /></div>
           {workspace && <div className="flex min-w-0 border-b px-2.5 py-2"><WorkspaceSwitcher {...props} /></div>}
@@ -321,7 +325,7 @@ export function DashboardShell({ children, loading = false, onLinkClick, prefere
         </div>
       </header>
       <div className="flex min-h-0 min-w-0 flex-1">
-        <aside className={cn('hidden shrink-0 border-r bg-sidebar transition-[width] motion-reduce:transition-none md:block', rail ? 'w-[3.75rem]' : 'w-[13.5rem]')}>
+        <aside className={cn('hidden min-h-0 shrink-0 flex-col border-r bg-sidebar transition-[width] motion-reduce:transition-none md:flex', rail ? 'w-[3.75rem]' : 'w-[13.5rem]')}>
           <Sidebar {...props} rail={rail} dark={dark} onDarkChange={onDarkChange} />
         </aside>
         <div className="dashboard-surface flex min-h-0 min-w-0 flex-1 flex-col md:overflow-hidden">

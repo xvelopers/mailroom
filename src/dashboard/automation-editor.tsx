@@ -5,7 +5,7 @@ import { Alert } from './ui/alert';
 import { Button, buttonVariants } from './ui/button';
 import { Field, FieldLabel } from './ui/field';
 import { Input } from './ui/input';
-import { NativeSelect } from './ui/native-select';
+import { SelectField } from './ui/select-field';
 
 export type StepKind = 'email' | 'condition' | 'wait';
 type EditorProps = {
@@ -69,6 +69,8 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
   }
 
   function handleKey(event: KeyboardEvent<HTMLElement>) {
+    const target = event.target as { closest?: (selector: string) => unknown };
+    if (event.defaultPrevented || target.closest?.('[role=listbox], [aria-expanded=true]')) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       onCancel();
@@ -85,14 +87,14 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
       {!step && canBranch && (
         <Field>
           <FieldLabel htmlFor="sequence-kind">Step type</FieldLabel>
-          <NativeSelect id="sequence-kind" autoFocus value={kind} onChange={(e) => {
-            setKind(value(e) as StepKind);
+          <SelectField id="sequence-kind" autoFocus value={kind} onValueChange={next => {
+            setKind(next as StepKind);
             setError('');
-          }}>
-            <option value="email">Send email</option>
-            <option value="condition">If / else</option>
-            <option value="wait">Wait for event</option>
-          </NativeSelect>
+          }} options={[
+            { value: 'email', label: 'Send email' },
+            { value: 'condition', label: 'If / else' },
+            { value: 'wait', label: 'Wait for event' },
+          ]} />
         </Field>
       )}
       <Field>
@@ -103,10 +105,11 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
       {kind === 'email' && <>
         <Field>
           <FieldLabel htmlFor="sequence-email-template">Email template</FieldLabel>
-          <NativeSelect id="sequence-email-template" autoFocus={!!step || !canBranch} value={selectedTemplate ? template : ''} onChange={(e) => setTemplate(value(e))}>
-            <option value="">Choose a template…</option>
-            {templates.map((t) => <option key={t.key} value={t.key}>{t.name} ({t.key})</option>)}
-          </NativeSelect>
+          <SelectField id="sequence-email-template" autoFocus={!!step || !canBranch} value={selectedTemplate ? template : ''}
+            onValueChange={setTemplate} options={[
+              { value: '', label: 'Choose a template…' },
+              ...templates.map(t => ({ value: t.key, label: t.name + ' (' + t.key + ')' })),
+            ]} />
           {selectedTemplate && <a className={buttonVariants({ variant: 'link', size: 'xs', className: 'h-auto justify-self-start px-0 whitespace-normal underline' })}
             target="_blank" rel="noopener" href={templatesUrl + '/' + encodeURIComponent(template)}>Open template in a new tab</a>}
         </Field>
@@ -118,10 +121,11 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
       {kind === 'condition' && <>
         <Field>
           <FieldLabel htmlFor="rule-source">Compare</FieldLabel>
-          <NativeSelect id="rule-source" autoFocus={!!step} value={source} onChange={(e) => setSource(value(e) as Condition['source'])}>
-            <option value="contact">Current contact attribute</option>
-            <option value="event">Trigger event property</option>
-          </NativeSelect>
+          <SelectField id="rule-source" autoFocus={!!step} value={source}
+            onValueChange={next => setSource(next as Condition['source'])} options={[
+              { value: 'contact', label: 'Current contact attribute' },
+              { value: 'event', label: 'Trigger event property' },
+            ]} />
         </Field>
         <Field>
           <FieldLabel htmlFor="rule-field">Field name</FieldLabel>
@@ -129,9 +133,8 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
         </Field>
         <Field>
           <FieldLabel htmlFor="rule-test">Comparison</FieldLabel>
-          <NativeSelect id="rule-test" value={operator} onChange={(e) => setOperator(value(e) as Condition['operator'])}>
-            {Object.entries(operators).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
-          </NativeSelect>
+          <SelectField id="rule-test" value={operator} onValueChange={next => setOperator(next as Condition['operator'])}
+            options={Object.entries(operators).map(([value, label]) => ({ value, label }))} />
         </Field>
         {operator !== 'exists' && operator !== 'not_exists' && (
           <Field>
@@ -143,10 +146,11 @@ export function AutomationEditor({ id, step, initialKind, initialDelay, canBranc
       {kind === 'wait' && <>
         <Field>
           <FieldLabel htmlFor="wait-event">Wait for this contact to trigger</FieldLabel>
-          <NativeSelect id="wait-event" autoFocus={!!step} value={event} onChange={(e) => setEvent(value(e))}>
-            <option value="">Choose a declared event…</option>
-            {events.map((name) => <option key={name} value={name} disabled={exits.includes(name)}>{name}</option>)}
-          </NativeSelect>
+          <SelectField id="wait-event" autoFocus={!!step} value={event} onValueChange={setEvent}
+            options={[
+              { value: '', label: 'Choose a declared event…' },
+              ...events.map(name => ({ value: name, label: name, disabled: exits.includes(name) })),
+            ]} />
         </Field>
         <Field>
           <FieldLabel htmlFor="wait-timeout">Time limit</FieldLabel>

@@ -55,7 +55,7 @@ import { Badge } from './ui/badge';
 import { Button, buttonVariants } from './ui/button';
 import { Card, CardTitle } from './ui/card';
 import { Field, FieldLabel } from './ui/field';
-import { NativeSelect } from './ui/native-select';
+import { FormSelect } from './form-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { Textarea } from './ui/textarea';
 import { ago, StatusPill } from './feedback';
@@ -645,12 +645,12 @@ dash.get('/p/:slug', async (c) => {
             <KeyTable keys={keys} />
             <form method="post" action={`/p/${p.slug}/keys`} className="flex flex-wrap items-center gap-2">
               <Input name="name" placeholder="Key name (e.g. production)" aria-label="Key name" className="min-w-32 flex-1" />
-              <NativeSelect name="scope" aria-label="Key permissions" defaultValue="test">
+              <FormSelect name="scope" aria-label="Key permissions" defaultValue="test">
                 <option value="test">Test · no delivery</option>
                 <option value="read">Read only</option>
                 <option value="send">Send only</option>
                 <option value="full">Full project</option>
-              </NativeSelect>
+              </FormSelect>
               <Button type="submit" variant="outline">Create key</Button>
             </form>
             <details id="mcp" className="scroll-mt-20 space-y-3" open={!keys.length}>
@@ -1060,10 +1060,10 @@ dash.get('/p/:slug/templates', async (c) => {
           </Field>
           <Field>
             <FieldLabel htmlFor="field-stream">Stream</FieldLabel>
-            <NativeSelect id="field-stream" name="stream">
+            <FormSelect id="field-stream" name="stream">
               <option value="updates">updates (can be unsubscribed)</option>
               <option value="auth">auth (OTP, magic links, resets)</option>
-            </NativeSelect>
+            </FormSelect>
           </Field>
           <Field>
             <FieldLabel htmlFor="field-topic">Topic (updates only)</FieldLabel>
@@ -1401,12 +1401,12 @@ dash.get('/p/:slug/sequences', async (c) => {
           </Field>
           <Field>
             <FieldLabel htmlFor="field-trigger_event">Starts on event</FieldLabel>
-            <NativeSelect id="field-trigger_event" name="trigger_event" required>
+            <FormSelect id="field-trigger_event" name="trigger_event" required>
               <option value="">Choose a declared event…</option>
               {events.map((e) => (
                 <option key={e.name} value={e.name}>{e.name}</option>
               ))}
-            </NativeSelect>
+            </FormSelect>
             {events.length === 0 && (
               <div className="text-xs leading-relaxed text-muted-foreground">
                 <a className={inlineLink} href={`/p/${p.slug}/events`}>Declare an event</a> first.
@@ -1549,10 +1549,10 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
             </Field>
             <Field>
               <FieldLabel htmlFor="sequence-trigger">Starts on event</FieldLabel>
-              <NativeSelect id="sequence-trigger" form="seq-form" name="trigger_event" required defaultValue={s.trigger_event}>
+              <FormSelect id="sequence-trigger" form="seq-form" name="trigger_event" required defaultValue={s.trigger_event}>
                 {!events.some((event) => event.name === s.trigger_event) && <option value={s.trigger_event}>{s.trigger_event}</option>}
                 {events.map((event) => <option key={event.name} value={event.name}>{event.name}</option>)}
-              </NativeSelect>
+              </FormSelect>
             </Field>
             <Field>
               <FieldLabel htmlFor="sequence-exits">Stops on events</FieldLabel>
@@ -1563,26 +1563,26 @@ dash.get('/p/:slug/sequences/:key', async (c) => {
             </Field>
             <Field>
               <FieldLabel htmlFor="sequence-goal">Conversion goal</FieldLabel>
-              <NativeSelect id="sequence-goal" form="seq-form" name="goal_event" defaultValue={s.goal_event ?? ''}>
+              <FormSelect id="sequence-goal" form="seq-form" name="goal_event" defaultValue={s.goal_event ?? ''}>
                 <option value="">No goal</option>
                 {events.map((event) => <option key={event.name} value={event.name}>{event.name}</option>)}
-              </NativeSelect>
+              </FormSelect>
               <span className="text-xs text-muted-foreground">Track one conversion per new enrollment within 30 days. Add the event to stop events to end the sequence too.</span>
             </Field>
             <Field>
               <FieldLabel htmlFor="sequence-entry">Runs</FieldLabel>
-              <NativeSelect id="sequence-entry" form="seq-form" name="entry" defaultValue={s.entry}>
+              <FormSelect id="sequence-entry" form="seq-form" name="entry" defaultValue={s.entry}>
                 <option value="once">Once per user</option>
                 <option value="every_time">Every time the event happens</option>
-              </NativeSelect>
+              </FormSelect>
             </Field>
             <Field>
               <FieldLabel htmlFor="sequence-after">After finishing</FieldLabel>
-              <NativeSelect id="sequence-after" form="seq-form" name="after" defaultValue={s.resume_completed ? 'resume' : s.allow_reenroll ? 'reenroll' : 'none'}>
+              <FormSelect id="sequence-after" form="seq-form" name="after" defaultValue={s.resume_completed ? 'resume' : s.allow_reenroll ? 'reenroll' : 'none'}>
                 <option value="none">Done for good</option>
                 <option value="resume">Get emails added later</option>
                 <option value="reenroll">Can start over on the next event</option>
-              </NativeSelect>
+              </FormSelect>
             </Field>
           </div>
         </DetailBlock>
@@ -1739,10 +1739,10 @@ dash.get('/p/:slug/topics', async (c) => {
           </Field>
           <Field>
             <FieldLabel htmlFor="field-default">Default subscription</FieldLabel>
-            <NativeSelect id="field-default" name="default_subscribed" defaultValue={topic?.default_subscribed === 0 ? '0' : '1'}>
+            <FormSelect id="field-default" name="default_subscribed" defaultValue={topic?.default_subscribed === 0 ? '0' : '1'}>
               <option value="1">On by default</option>
               <option value="0">Off by default</option>
-            </NativeSelect>
+            </FormSelect>
           </Field>
           <div className="flex flex-wrap items-center gap-2">
             <Button type="submit">{topic ? 'Save topic' : 'Add topic'}</Button>
@@ -1857,14 +1857,14 @@ dash.get('/p/:slug/messages', async (c) => {
       <PageHeading title="Delivery logs" actions={(
         <form className="grid min-w-0 max-w-full grid-cols-[minmax(0,1fr)_auto] gap-2 @min-[40rem]/detail:flex" method="get">
           <Input aria-label="Recipient email" name="to" defaultValue={to} placeholder="Recipient email" className="col-span-full @min-[40rem]/detail:w-56" />
-          <NativeSelect aria-label="Delivery status" name="status" defaultValue={status} className="@min-[40rem]/detail:w-36">
+          <FormSelect aria-label="Delivery status" name="status" defaultValue={status} className="@min-[40rem]/detail:w-36">
             <option value="">Any status</option>
             {['queued', 'sent', 'delivered', 'bounced', 'complained', 'failed', 'suppressed', 'delayed'].map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>
             ))}
-          </NativeSelect>
+          </FormSelect>
           <Button type="submit" variant="outline">Filter</Button>
         </form>
       )}>

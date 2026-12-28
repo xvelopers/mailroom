@@ -6,7 +6,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardTitle } from './ui/card';
 import { Field, FieldLabel } from './ui/field';
-import { NativeSelect } from './ui/native-select';
+import { FormSelect } from './form-select';
 
 export function CloudflareSettings({ product, status, zones, oauth, error }: {
   product: Product;
@@ -42,10 +42,10 @@ export function CloudflareSettings({ product, status, zones, oauth, error }: {
         <form method="post" action={`${action}/zone`} className="space-y-2">
           <Field>
             <FieldLabel htmlFor="cloudflare-zone">Zone for {product.domain}</FieldLabel>
-            <NativeSelect id="cloudflare-zone" name="zone_id" defaultValue={status?.zone_id ?? ''} required>
+            <FormSelect id="cloudflare-zone" name="zone_id" defaultValue={status?.zone_id ?? ''} required>
               <option value="" disabled>Choose a zone</option>
               {zones.map((zone) => <option key={zone.id} value={zone.id}>{zone.name} · {zone.account.name}</option>)}
-            </NativeSelect>
+            </FormSelect>
           </Field>
           <Button type="submit" size="sm">{status?.zone_id ? 'Save or verify zone' : 'Save zone'}</Button>
         </form>

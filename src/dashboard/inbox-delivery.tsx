@@ -8,7 +8,7 @@ import { Alert } from './ui/alert';
 import { Button } from './ui/button';
 import { Field, FieldLabel } from './ui/field';
 import { Input } from './ui/input';
-import { NativeSelect } from './ui/native-select';
+import { FormSelect } from './form-select';
 
 export function BrowserAlerts({ slug, publicKey }: { slug: string; publicKey?: string }) {
   return (
@@ -74,9 +74,9 @@ export function ForwardingSettings({ product, mailboxes, rules, ready }: {
           <div className="detail-form-grid">
             <Field>
               <FieldLabel htmlFor="forward-mailbox">From mailbox</FieldLabel>
-              <NativeSelect id="forward-mailbox" name="mailbox" required>
+              <FormSelect id="forward-mailbox" name="mailbox" required>
                 {mailboxes.map((m) => <option key={m.local_part} value={m.local_part}>{m.local_part}@{product.domain}</option>)}
-              </NativeSelect>
+              </FormSelect>
             </Field>
             <Field>
               <FieldLabel htmlFor="forward-destination">Forward to</FieldLabel>

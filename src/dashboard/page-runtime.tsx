@@ -1,5 +1,6 @@
 import { createRoot, hydrateRoot, type Root } from 'react-dom/client';
 import type { ActivityProps } from './activity';
+import { mountSelects } from './mount-selects';
 import { bindPageEditors } from './interactions';
 import { mountInboxPush } from './inbox-push';
 import { mailQuery } from './inbox-views';
@@ -55,9 +56,7 @@ function bindMailList(element: HTMLElement, signal: AbortSignal, navigate: (href
     sibling?.querySelector('a')?.focus();
   }, { signal });
   const search = element.querySelector<HTMLFormElement>('form.mail-search');
-  search?.addEventListener('change', ({ target }) => {
-    if (target instanceof HTMLSelectElement) search.requestSubmit();
-  }, { signal });
+  search?.addEventListener('mailroom-select', () => search.requestSubmit(), { signal });
   search?.addEventListener('submit', event => {
     event.preventDefault();
     const data = new FormData(search);
@@ -269,6 +268,7 @@ export function mountDashboardPage(element: HTMLDivElement, refresh: () => Promi
     }
     bindMailList(element, signal, navigate);
     element.querySelectorAll<HTMLElement>('[data-inbox-editor]').forEach(editor => bindMailEditor(editor, signal, refresh, navigate));
+    mountSelects(element, roots, signal);
     if (element.querySelector('[data-inbox-push]')) {
       signal.addEventListener('abort', mountInboxPush(element), { once: true });
     }
@@ -288,16 +288,20 @@ export function mountDashboardPage(element: HTMLDivElement, refresh: () => Promi
       const props: SequenceFlowProps = JSON.parse(sequenceFlow.dataset.sequenceFlow);
       const observeSettings: ObserveSequenceSettings = (update) => {
         const sync = () => {
-          const trigger = element.querySelector<HTMLSelectElement>('#sequence-trigger');
+          const trigger = element.querySelector<HTMLInputElement>('[name="trigger_event"]');
           const exits = element.querySelector<HTMLInputElement>('#sequence-exits');
           if (trigger && exits) update(trigger.value, exits.value);
         };
         const onInput = ({ target }: Event) => {
-          if (target instanceof Element && target.matches('#sequence-trigger, #sequence-exits')) sync();
+          if (target instanceof Element && target.matches('[name="trigger_event"], #sequence-exits')) sync();
         };
         element.addEventListener('input', onInput);
+        element.addEventListener('mailroom-select', onInput);
         sync();
-        return () => element.removeEventListener('input', onInput);
+        return () => {
+          element.removeEventListener('input', onInput);
+          element.removeEventListener('mailroom-select', onInput);
+        };
       };
       void import('./sequence-flow').then(({ SequenceFlow }) => {
         if (!signal.aborted) roots.push(hydrateRoot(sequenceFlow, <SequenceFlow {...props} observeSettings={observeSettings} />));

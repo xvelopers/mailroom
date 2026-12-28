@@ -6,7 +6,7 @@ import { folders, InboxFolders, InboxList, inboxPath, mailLink, mailQuery, messa
 import { Flash } from './feedback';
 import { Button, buttonVariants } from './ui/button';
 import { Input } from './ui/input';
-import { NativeSelect } from './ui/native-select';
+import { SelectField } from './ui/select-field';
 
 export type MailData = {
   view: MailView;
@@ -22,6 +22,7 @@ export type MailData = {
 function MailToolbar({ view, enabled, restricted, support }: MailData) {
   const { slug, domain, mailbox, q, unread, status, addresses } = view;
   const base = inboxPath(slug);
+  const folder = view.label ? 'label:' + view.label : status;
   const delivery = restricted ? 'Notifications' : 'Notifications & forwarding';
   return (
     <div className="mail-toolbar">
@@ -44,16 +45,19 @@ function MailToolbar({ view, enabled, restricted, support }: MailData) {
         )}
         {unread && <input type="hidden" name="unread" value="1" />}
         <div className="mail-filters">
-          <NativeSelect aria-label="Folder" name="status" key={status} defaultValue={status}>
-            {Object.entries(folders).map(([id, folder]) => <option key={id} value={id}>{folder.label}</option>)}
-            {!!view.labels?.length && <optgroup label="Inbox labels">
-              {view.labels.map(label => <option key={label} value={'label:' + label}>{label}</option>)}
-            </optgroup>}
-          </NativeSelect>
-          <NativeSelect aria-label="Address" name="mailbox" key={'address-' + mailbox} defaultValue={mailbox || ''}>
-            <option value="">All addresses</option>
-            {addresses.map((local) => <option key={local} value={local}>{local}@{domain}</option>)}
-          </NativeSelect>
+          <SelectField aria-label="Folder" name="status" key={folder} defaultValue={folder}
+            options={Object.entries(folders).map(([value, item]) => ({ value, label: item.label }))}
+            group={view.labels?.length ? {
+              label: 'Inbox labels',
+              options: view.labels.map(label => ({ value: 'label:' + label, label })),
+            } : undefined}
+          />
+          <SelectField aria-label="Address" name="mailbox" key={'address-' + mailbox} defaultValue={mailbox || ''}
+            options={[
+              { value: '', label: 'All addresses' },
+              ...addresses.map(local => ({ value: local, label: local + '@' + domain })),
+            ]}
+          />
         </div>
       </form>
       <div className="mail-tools ml-auto flex shrink-0 items-center gap-1">
